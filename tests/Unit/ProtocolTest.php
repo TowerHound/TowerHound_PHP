@@ -64,6 +64,11 @@ final class ProtocolTest extends TestCase
             '/reset/aB3dE5fG7hI9jK1lM3nO5' => '/reset/{token}',
             '/verify/a1b2c3d4e5f6a7b8c9d0.pdf' => '/verify/{token}.pdf',
             '/user/jane%40example.com' => '/user/{email}',
+            '/login/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk/x' => '/login/{token}/x',
+            '/bot123456:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/getMe' => '/{token}/getMe',
+            '/k/12%3aabc' => '/k/{token}',
+            '/reset/aB3dE5fG7h' => '/reset/{token}',
+            '/products/iPhone15Pro/WH1000XM5' => '/products/iPhone15Pro/WH1000XM5',
             '/blog/a-long-title-about-2026-and-more' => '/blog/a-long-title-about-2026-and-more',
             "/a b\n<x>" => '/a%20b%0A%3Cx%3E',
         ] as $uri => $path) {

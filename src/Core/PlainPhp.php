@@ -17,8 +17,12 @@ final class PlainPhp
             });
         });
 
-        $reply = $towerhound->check($request);
+        self::answer($towerhound->check($request));
+    }
 
+    /** Ends the request with an answer of ours, if there is one. */
+    public static function answer(?Reply $reply): void
+    {
         if ($reply !== null) {
             $reply->send();
 

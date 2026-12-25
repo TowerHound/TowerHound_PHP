@@ -45,6 +45,18 @@ final class Guard
     }
 
     /**
+     * Call this before a password is checked, wherever that is. While the visitor is locked out, it ends the request with an
+     * answer that says so. Only this covers every way to the login: without it, a locked visitor has one more try at each
+     * other address of the same login until everything they send is refused.
+     */
+    public static function checkLogin(): void
+    {
+        if (self::$request !== null) {
+            PlainPhp::answer(self::towerhound()->checkLogin(self::$request));
+        }
+    }
+
+    /**
      * Call this after a login failed.
      *
      * After too many failures of a visitor, requests that would send another login to the same address are refused for a while.

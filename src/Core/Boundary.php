@@ -13,6 +13,18 @@ final class Boundary
     /** Seconds between two messages in the error log. A site with many visitors must not fill it. */
     private const QUIET = 300;
 
+    /** @var string where the time of the last message is kept */
+    private static $directory = '';
+
+    /** @var int time of the last message of this process */
+    private static $last = 0;
+
+    /** The directory of our files. Not the one for temporary files, where others could make our marker and silence us. */
+    public static function useDirectory(string $directory): void
+    {
+        self::$directory = $directory;
+    }
+
     /**
      * @param  mixed  $default  returned when the work did not succeed
      * @return mixed
@@ -42,14 +54,20 @@ final class Boundary
     /** Writes a problem to the error log. Never throws. The trace stays out, it can hold values of the request. */
     public static function note(\Throwable $e): void
     {
-        $marker = sys_get_temp_dir().'/towerhound-'.md5(__DIR__).'.err';
-        $last = @filemtime($marker);
+        // Next to the directory, if the problem is that there is none. If that fails as well, every request says it once.
+        $marker = is_dir(self::$directory) ? self::$directory.'/last-problem' : self::$directory.'-last-problem';
+        $last = self::$directory === '' ? 0 : (int) @filemtime($marker);
 
-        if ($last !== false && time() - $last < self::QUIET) {
+        if (time() - max($last, self::$last) < self::QUIET) {
             return;
         }
 
-        @touch($marker);
+        self::$last = time();
+
+        if (self::$directory !== '') {
+            @touch($marker);
+        }
+
         @error_log(sprintf('TowerHound stood aside, the request went on without it: %s in %s:%d', $e->getMessage(), basename($e->getFile()), $e->getLine()));
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TowerHound\Tests;
 
 use TowerHound\Core\Blocks;
+use TowerHound\Core\LoginGuard;
 use TowerHound\Core\Reply;
 use TowerHound\Core\TowerHound;
 
@@ -85,17 +86,75 @@ final class ProtectionTest extends TestCase
         $this->assertNotNull($towerhound->checkLogin(self::request('POST', '/cart')));
         $this->assertSame([3, 1], $towerhound->services()->logins->lastDay());
 
-        // Another way to the login works once.
-        $other = self::request('POST', '/index.php/login');
-        $this->assertNull($towerhound->check($other));
-        $towerhound->loginFailed($other, $other->path());
-        $this->assertNotNull($towerhound->check($other));
 
         $towerhound->services()->logins->unlock(self::VISITOR);
         $this->assertNull($towerhound->check($login));
         // What led to the lockout does not count again.
         $towerhound->loginFailed($login, $login->path());
         $this->assertNull($towerhound->check($login));
+    }
+
+    public function test_another_way_to_the_login_works_once(): void
+    {
+        foreach (['/index.php/login', '/test/login/1', '/test//login', '/x/../login', '/./login'] as $path) {
+            $towerhound = $this->towerhound(['login' => ['max_attempts' => 2]]);
+            $towerhound->services()->logins->unlock(self::VISITOR);
+            $login = self::request('POST', '/login');
+            $towerhound->loginFailed($login, '/login');
+            $towerhound->loginFailed($login, '/login');
+            $other = self::request('POST', $path);
+            $this->assertNotNull($towerhound->checkLogin($other));
+            $this->assertNull($towerhound->check($other));
+            $towerhound->loginFailed($other, $other->path());
+            $this->assertSame(429, $towerhound->check(self::request('POST', '/login/2'))->status, $path);
+            $this->assertSame(429, $towerhound->check(self::request('PUT', '/anything'))->status);
+            $this->assertNull($towerhound->check(self::request('GET', '/')));
+            $this->assertNull($towerhound->check(self::request('POST', '/login/2', [], '8.8.8.8')));
+        }
+    }
+
+    public function test_a_login_that_takes_get_as_well(): void
+    {
+        $towerhound = $this->towerhound(['login' => ['max_attempts' => 2]]);
+        $towerhound->loginFailed(self::request('GET', '/login?p=1'), '/login');
+        $towerhound->loginFailed(self::request('GET', '/login?p=2'), '/login');
+        $this->assertNotNull($towerhound->check(self::request('GET', '/login')));
+        $this->assertNull($towerhound->check(self::request('GET', '/')));
+        $this->assertNull($towerhound->check(self::request('POST', '/login')));
+        $towerhound->loginFailed(self::request('GET', '/login/2'), '/login/2');
+        $this->assertNotNull($towerhound->check(self::request('GET', '/login/3')));
+    }
+
+    public function test_the_list_of_lockouts_stays_small(): void
+    {
+        $services = $this->services(['login' => ['max_attempts' => 20]]);
+
+        for ($i = 0; $i < 20; $i++) {
+            $services->logins->failed(self::VISITOR, '/login/'.$i.str_repeat('x', 8000));
+        }
+
+        // From as many addresses as this, it is not about one of them.
+        $this->assertTrue(LoginGuard::covers($services->state->get(), self::VISITOR, '/other', true));
+        $this->assertFalse(LoginGuard::covers($services->state->get(), self::VISITOR, '/other', false));
+
+        $locks = [];
+
+        for ($i = 0; $i < 1000; $i++) {
+            $locks[long2ip(ip2long('93.0.0.0') + $i)] = [time() + 100 + $i, 5, ['w0123456789ab'], 0];
+        }
+
+        $services->state->set(['locks' => $locks]);
+
+        for ($i = 0; $i < 20; $i++) {
+            $services->logins->failed('8.8.8.8', '/login');
+        }
+
+        $left = $services->state->get()['locks'];
+        $this->assertCount(1000, $left);
+        $this->assertArrayHasKey('8.8.8.8', $left);
+        $this->assertArrayNotHasKey('93.0.0.0', $left);
+        $this->assertLessThan(100000, filesize($this->dir.'/state.php'));
+        $this->assertLessThan(5000, filesize($this->dir.'/logins.php'));
     }
 
     public function test_an_ipv6_visitor_cannot_change_the_address_to_go_on(): void
@@ -114,14 +173,11 @@ final class ProtectionTest extends TestCase
     {
         $towerhound = $this->towerhound(['login' => ['max_attempts' => 2]]);
 
-        foreach (['10.0.0.5', '104.16.1.1'] as $proxy) {
-            for ($i = 0; $i < 5; $i++) {
-                $towerhound->loginFailed(self::request('POST', '/login', [], $proxy), '/login');
-            }
-
-            $this->assertNull($towerhound->check(self::request('POST', '/login', [], $proxy)));
+        for ($i = 0; $i < 5; $i++) {
+            $towerhound->loginFailed(self::request('POST', '/login', [], '10.0.0.5'), '/login');
         }
 
+        $this->assertNull($towerhound->check(self::request('POST', '/login', [], '10.0.0.5')));
         $request = self::request('GET', '/', [], '10.0.0.5');
         $towerhound->finish($request, 200, self::stay());
         $this->assertSame('private', $towerhound->services()->state->get()['proxy']);

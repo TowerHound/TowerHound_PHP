@@ -45,6 +45,7 @@ final class TowerHound
                 return Reply::nothing();
             }
 
+            $services->visitors->identify($request);
             $reply = $this->judge($services, $request);
             $request->isRefused = $reply !== null;
 
@@ -74,6 +75,7 @@ final class TowerHound
                 return;
             }
 
+            $services->visitors->learn($request, $letGo);
             $state = $services->state->get();
             $this->look($services, $state, $request);
 
@@ -103,7 +105,8 @@ final class TowerHound
                 return;
             }
 
-            $count = $services->logins->failed($request->ip, $path);
+            $services->visitors->identify($request);
+            $count = $services->logins->failed($request->ip, $path, $request->isWrite());
 
             if ($count > 0) {
                 $services->events->add('login.lockout', $request->ip, $request, 'login', $count.' failed logins', false);
@@ -117,7 +120,13 @@ final class TowerHound
         return Boundary::run(function () use ($request): ?Reply {
             $services = $this->services();
 
-            return $services->config->enabled ? $this->lockout($services, $services->state->get(), $request) : null;
+            if (! $services->config->enabled) {
+                return null;
+            }
+
+            $services->visitors->identify($request);
+
+            return $this->lockout($services, $services->state->get(), $request);
         });
     }
 
@@ -147,7 +156,7 @@ final class TowerHound
             return Reply::blocked($request->wantsJson);
         }
 
-        if ($request->isWrite() && LoginGuard::covers($state, $request->ip, $request->path())) {
+        if (LoginGuard::covers($state, $request->ip, $request->path(), $request->isWrite())) {
             $reply = $this->lockout($services, $state, $request);
 
             if ($reply !== null) {
@@ -163,7 +172,11 @@ final class TowerHound
 
         $this->log($services, $hit['id'], $request, $hit['location'], $hit['excerpt'], $hit['refuse']);
 
-        return $hit['refuse'] ? Reply::attack($request->wantsJson) : null;
+        if (! $hit['refuse']) {
+            return null;
+        }
+
+        return $hit['id'] === Rules::LIMIT ? Reply::tooLarge($request->wantsJson) : Reply::attack($request->wantsJson);
     }
 
     /** @param array<string, mixed> $state */
@@ -207,11 +220,15 @@ final class TowerHound
         ]);
     }
 
-    /** What is wrong with the address of the visitor: private, or that of a proxy. Empty when all is well. */
+    /** What is wrong with the address of the visitor: private, or that of Cloudflare or another proxy. Empty when all is well. */
     private static function addressProblem(Request $request): string
     {
         if (! Ip::isPublic($request->ip)) {
             return 'private';
+        }
+
+        if (Visitors::isFromCloudflare($request) && Ip::in($request->ip, Ip::CLOUDFLARE)) {
+            return 'cloudflare';
         }
 
         foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR'] as $header) {

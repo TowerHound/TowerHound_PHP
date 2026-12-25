@@ -46,6 +46,12 @@ class TowerHound extends BaseConfig
     /** IP addresses and networks that are never blocked: an array, or a list with commas. */
     public $allow = '';
 
+    /**
+     * Whether visitors come through Cloudflare. true: always. false: never. null: when the domain in $baseURL points there.
+     * Close direct access to your server as well, see the README.
+     */
+    public $cloudflare = null;
+
     /** The panel can see this application but not change anything on it. */
     public $monitorOnly = false;
 

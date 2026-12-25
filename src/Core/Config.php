@@ -37,6 +37,9 @@ final class Config
     /** @var string[] addresses and networks that are never blocked */
     public $allow;
 
+    /** @var bool|null whether visitors come through Cloudflare, null to find out */
+    public $cloudflare;
+
     /** @var string block, log or off */
     public $firewall;
 
@@ -75,6 +78,7 @@ final class Config
         $this->monitorOnly = self::flag($values, 'monitor_only', false);
         $this->liveTraffic = self::flag($values, 'live_traffic', true);
         $this->allow = array_values(array_filter(array_map([Ip::class, 'normalize'], self::texts($values, 'allow'))));
+        $this->cloudflare = self::flag($values, 'cloudflare', null);
         $this->logDays = self::number($values, 'log_days', 30, 1, 365);
 
         $mode = strtolower(self::text($firewall, 'mode'));
@@ -118,7 +122,7 @@ final class Config
     }
 
     /** @param array<string, mixed> $values */
-    private static function flag(array $values, string $key, bool $default): bool
+    private static function flag(array $values, string $key, ?bool $default): ?bool
     {
         $value = $values[$key] ?? null;
 

@@ -7,6 +7,8 @@ namespace TowerHound\Tests;
 use TowerHound\Core\Address;
 use TowerHound\Core\Blocks;
 use TowerHound\Core\Ip;
+use TowerHound\Core\Request;
+use TowerHound\Core\Visitors;
 
 final class IpTest extends TestCase
 {
@@ -42,13 +44,80 @@ final class IpTest extends TestCase
         $this->assertSame('10.0.0.5', Ip::client($server));
         // What the visitor made up is on the left.
         $this->assertSame('93.184.216.34', Ip::client($server, ['10.0.0.0/8']));
-        $this->assertSame('10.0.0.5', Ip::client(['REMOTE_ADDR' => '10.0.0.5', 'HTTP_X_FORWARDED_FOR' => 'junk'], ['10.0.0.5']));
+        $this->assertSame('8.8.8.8', Ip::client(['REMOTE_ADDR' => '10.0.0.5', 'HTTP_X_CLIENT_IP' => '8.8.8.8'] + $server, ['10.0.0.5'], 'HTTP_X_CLIENT_IP'));
+
+        // When the chain cannot be read, a header that the proxy may only pass on is no help.
+        foreach (['junk', '93.184.216.34:51234', ''] as $chain) {
+            $this->assertSame('10.0.0.5', Ip::client(['REMOTE_ADDR' => '10.0.0.5', 'HTTP_X_FORWARDED_FOR' => $chain, 'HTTP_X_REAL_IP' => '8.8.8.8'], ['10.0.0.5']));
+        }
     }
 
-    public function test_cloudflare(): void
+    private static function cloudflare(string $remote = '104.16.1.1'): Request
     {
-        $this->assertSame('93.184.216.34', Ip::behindCloudflare(['REMOTE_ADDR' => '104.16.1.1', 'HTTP_CF_CONNECTING_IP' => '93.184.216.34'], '104.16.1.1'));
-        $this->assertSame('8.8.8.8', Ip::behindCloudflare(['REMOTE_ADDR' => '8.8.8.8', 'HTTP_CF_CONNECTING_IP' => '93.184.216.34'], '8.8.8.8'));
+        $request = self::request('POST', '/login', [], $remote);
+        $request->server['HTTP_CF_CONNECTING_IP'] = self::VISITOR;
+
+        return $request;
+    }
+
+    public function test_cloudflare_when_it_is_configured(): void
+    {
+        foreach ([[true, '104.16.1.1', self::VISITOR], [true, '8.8.8.8', '8.8.8.8'], [false, '104.16.1.1', '104.16.1.1'], [null, '104.16.1.1', '104.16.1.1']] as [$setting, $remote, $expected]) {
+            $request = self::cloudflare($remote);
+            $this->services(['cloudflare' => $setting])->visitors->identify($request);
+            $this->assertSame($expected, $request->ip);
+        }
+    }
+
+    public function test_cloudflare_is_recognized_by_the_domain_of_the_application(): void
+    {
+        $services = $this->services();
+        $asked = [];
+        $answer = ['93.184.216.1'];
+        $visitors = new Visitors($services->config, $services->state, static function (string $host) use (&$asked, &$answer): ?array {
+            $asked[] = $host;
+
+            return $answer;
+        });
+        $visit = static function (string $remote = '104.16.1.1') use ($visitors, $services): string {
+            $request = self::cloudflare($remote);
+            $visitors->identify($request);
+            $visitors->learn($request, self::stay());
+
+            return $request->ip;
+        };
+
+        $this->assertSame('8.8.8.8', $visit('8.8.8.8'));
+        $this->assertSame([], $asked);
+        // Somebody else's Worker: the domain does not point to Cloudflare.
+        $this->assertSame('104.16.1.1', $visit());
+        $this->assertSame('104.16.1.1', $visit());
+        $this->assertSame(['app.example'], $asked);
+
+        foreach ([[['104.16.5.5', '93.184.216.1'], '104.16.1.1'], [['104.16.5.5', '104.16.6.6'], self::VISITOR], [null, self::VISITOR], [['93.184.216.1'], '104.16.1.1']] as [$answer, $expected]) {
+            $services->state->set(['cloudflare_at' => time() - 3601]);
+            $visit();
+            $this->assertSame($expected, $visit());
+        }
+
+        $this->assertCount(5, $asked);
+    }
+
+    public function test_a_header_from_a_worker_changes_nothing(): void
+    {
+        $towerhound = $this->towerhound(['login' => ['max_attempts' => 2], 'allow' => [self::VISITOR], 'cloudflare' => false]);
+        $attack = self::cloudflare();
+        $attack->query = ['q' => "1' UNION SELECT 1"];
+        $this->assertNotNull($towerhound->check($attack)); // Not on the list of allowed addresses.
+
+        for ($i = 0; $i < 2; $i++) {
+            $towerhound->loginFailed(self::cloudflare(), '/login');
+        }
+
+        $this->assertSame(429, $towerhound->check(self::cloudflare())->status);
+        $this->assertNull($towerhound->check(self::request('POST', '/login')));
+        $towerhound->finish(self::cloudflare(), 200, self::stay());
+        $this->assertSame('cloudflare', $towerhound->services()->state->get()['proxy']);
     }
 
     public function test_addresses_of_the_application(): void

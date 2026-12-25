@@ -7,8 +7,10 @@ namespace TowerHound\Laravel;
 use Illuminate\Auth\Events\Attempting;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\Request as LaravelRequest;
 use Illuminate\Support\ServiceProvider;
 use TowerHound\Core\Boundary;
 use TowerHound\Core\Config;
@@ -84,24 +86,34 @@ final class TowerHoundServiceProvider extends ServiceProvider
 
         $events->listen(Failed::class, function (): void {
             Boundary::run(function (): void {
-                if ($this->app->bound('request') && ! $this->app->runningInConsole()) {
-                    $request = Requests::of($this->app['request']);
+                $laravel = self::current();
+
+                if ($laravel !== null) {
+                    $request = Requests::of($laravel);
                     // Livewire sends everything to one address. Attempting covers its logins.
-                    $this->app->make(TowerHound::class)->loginFailed($request, $this->app['request']->headers->has('X-Livewire') ? '' : $request->path());
+                    $this->app->make(TowerHound::class)->loginFailed($request, $laravel->headers->has('X-Livewire') ? '' : $request->path());
                 }
             });
         });
 
         $events->listen(Attempting::class, function (): void {
             $reply = Boundary::run(function () {
-                return $this->app->bound('request') && ! $this->app->runningInConsole()
-                    ? $this->app->make(TowerHound::class)->checkLogin(Requests::of($this->app['request']))
-                    : null;
+                $laravel = self::current();
+
+                return $laravel === null ? null : $this->app->make(TowerHound::class)->checkLogin(Requests::of($laravel));
             });
 
             if ($reply !== null) {
                 throw new HttpResponseException(Protect::respond($reply));
             }
         });
+    }
+
+    /** The request that is being answered. Not from $this->app: a server that answers many keeps the application of the first. */
+    private static function current(): ?LaravelRequest
+    {
+        $app = Container::getInstance();
+
+        return $app->bound('request') && ! $app->runningInConsole() ? $app->make('request') : null;
     }
 }

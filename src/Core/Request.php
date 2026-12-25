@@ -7,8 +7,13 @@ namespace TowerHound\Core;
 /** The parts of a request that this package looks at. */
 final class Request
 {
-    /** Bytes of the largest JSON body that is looked at. */
-    public const MAX_JSON = 1048576;
+    /** Bytes of the largest body that is taken in, apart from those that PHP reads itself. */
+    private const MAX_BODY = 8388608;
+
+    /** Levels of JSON, as many as json_decode() goes down in an application that does not say otherwise. */
+    private const MAX_DEPTH = 512;
+
+    private const FORM = 'application/x-www-form-urlencoded';
 
     /** @var string */
     public $method;
@@ -16,8 +21,11 @@ final class Request
     /** @var string path and query as sent */
     public $uri;
 
-    /** @var string address of the visitor, empty when it is not known */
+    /** @var string address of the visitor, empty when it is not known. TowerHound looks behind Cloudflare, see Visitors */
     public $ip;
+
+    /** @var bool set by Visitors */
+    public $isIdentified = false;
 
     /** @var string */
     public $agent = '';
@@ -28,8 +36,11 @@ final class Request
     /** @var array<array-key, mixed> form fields */
     public $form = [];
 
-    /** @var array<array-key, mixed>|null */
-    public $json;
+    /** @var array<array-key, mixed> */
+    public $json = [];
+
+    /** @var bool whether the body is too large or too deep to be looked at */
+    public $isTooLarge = false;
 
     /** @var bool whether the client wants JSON */
     public $wantsJson = false;
@@ -59,27 +70,60 @@ final class Request
         $text = static function (string $key) use ($server): string {
             return isset($server[$key]) && is_string($server[$key]) ? $server[$key] : '';
         };
-        $request = new self($text('REQUEST_METHOD'), $text('REQUEST_URI'), Ip::behindCloudflare($server, Ip::valid($ip)));
+        $request = new self($text('REQUEST_METHOD'), $text('REQUEST_URI'), Ip::valid($ip));
         $request->server = $server;
         $request->agent = $text('HTTP_USER_AGENT');
         $request->query = $_GET;
         $request->form = $_POST;
         $request->wantsJson = stripos($text('HTTP_ACCEPT'), 'json') !== false || strcasecmp($text('HTTP_X_REQUESTED_WITH'), 'XMLHttpRequest') === 0;
-        $length = (int) $text('CONTENT_LENGTH');
+        $body = fopen('php://input', 'rb');
 
-        if (stripos($text('CONTENT_TYPE'), 'json') !== false && $length > 0 && $length <= self::MAX_JSON) {
-            $request->json = self::decode((string) file_get_contents('php://input'));
+        if ($body !== false) {
+            $request->read($body, $text('CONTENT_TYPE'));
+            fclose($body);
         }
 
         return $request;
     }
 
-    /** @return array<array-key, mixed>|null */
-    public static function decode(string $json): ?array
+    /**
+     * Takes in what PHP does not read itself: JSON, and forms sent with PUT or PATCH. What starts like JSON counts as that,
+     * whatever its type says, because applications do not look at the type either.
+     *
+     * @param  resource  $body
+     */
+    public function read($body, string $type): void
     {
-        $data = json_decode($json, true, 64);
+        $text = '';
+        $size = 0;
 
-        return is_array($data) ? $data : null;
+        do {
+            $more = (string) fread($body, 8192);
+            $size += strlen($more);
+            $text = ltrim($text.$more, " \t\r\n");
+        } while ($text === '' && $more !== '' && $size <= self::MAX_BODY);
+
+        $isForm = $this->form === [] && $this->method !== 'POST' && stripos($type, self::FORM) !== false;
+
+        if ($size <= self::MAX_BODY && ! $isForm && ($text === '' || strpos('{["', $text[0]) === false)) {
+            return; // Empty, a form that PHP has read, or a file.
+        }
+
+        $text .= stream_get_contents($body, self::MAX_BODY + 1);
+
+        if (strlen($text) > self::MAX_BODY || $size > self::MAX_BODY) {
+            $this->isTooLarge = true;
+
+            return;
+        }
+
+        if ($isForm) {
+            @parse_str($text, $this->form); // It warns when there are more fields than PHP takes (max_input_vars).
+        }
+
+        $data = json_decode($text, true, self::MAX_DEPTH, JSON_INVALID_UTF8_SUBSTITUTE);
+        $this->isTooLarge = json_last_error() === JSON_ERROR_DEPTH;
+        $this->json = is_string($data) ? [$data] : (is_array($data) ? $data : []);
     }
 
     /** Path without the query, as sent. */

@@ -6,6 +6,7 @@ namespace TowerHound\Tests;
 
 use TowerHound\Core\Config;
 use TowerHound\Core\Firewall;
+use TowerHound\Core\Request;
 use TowerHound\Core\Rules;
 
 final class RulesTest extends TestCase
@@ -54,7 +55,7 @@ final class RulesTest extends TestCase
     /** @dataProvider attacks */
     public function test_attacks_match(string $payload, string $category): void
     {
-        $hit = Rules::match($payload, Rules::parameters());
+        $hit = Rules::find($payload, Rules::parameters());
         $this->assertNotNull($hit);
         $this->assertSame($category, $hit['category']);
     }
@@ -62,21 +63,21 @@ final class RulesTest extends TestCase
     /** @dataProvider ordinary */
     public function test_ordinary_text_passes(string $text): void
     {
-        $this->assertNull(Rules::match($text, Rules::parameters()));
+        $this->assertNull(Rules::find($text, Rules::parameters()));
     }
 
     public function test_paths_and_tools(): void
     {
         foreach (['/.env', '/.git/config', '/app/.env.production', '/backup.sql', '/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php', '/storage/logs/laravel.log'] as $path) {
-            $this->assertNotNull(Rules::match($path, Rules::paths()), $path);
+            $this->assertNotNull(Rules::find($path, Rules::paths()), $path);
         }
 
         foreach (['/', '/blog/2026/12/hello-world', '/environment', '/storage/photos/a.jpg', '/docs/phpunit'] as $path) {
-            $this->assertNull(Rules::match($path, Rules::paths()), $path);
+            $this->assertNull(Rules::find($path, Rules::paths()), $path);
         }
 
-        $this->assertNotNull(Rules::match('sqlmap/1.7.2#stable (https://sqlmap.org)', Rules::agents()));
-        $this->assertNull(Rules::match('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', Rules::agents()));
+        $this->assertNotNull(Rules::find('sqlmap/1.7.2#stable (https://sqlmap.org)', Rules::agents()));
+        $this->assertNull(Rules::find('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', Rules::agents()));
     }
 
     public function test_html_in_a_form_is_only_logged_until_that_is_changed(): void
@@ -121,5 +122,135 @@ final class RulesTest extends TestCase
         $this->assertSame([5, 60], [$config->maxAttempts, $config->window]);
         $this->assertSame(['198.51.100.7', '198.51.100.0/24'], $config->allow);
         $this->assertFalse((new Config(['enabled' => 'false']))->enabled);
+    }
+
+    /** @param array<array-key, mixed> $form */
+    private function inspect(array $form, string $method = 'POST'): ?array
+    {
+        return (new Firewall($this->config()))->inspect(self::request($method, '/save', $form));
+    }
+
+    private static function send(string $body, string $type, string $method = 'POST'): Request
+    {
+        $request = self::request($method, '/save');
+        $stream = fopen('php://temp', 'r+b');
+        fwrite($stream, $body);
+        rewind($stream);
+        $request->read($stream, $type);
+
+        return $request;
+    }
+
+    public function test_no_text_keeps_the_rules_busy(): void
+    {
+        $starts = ["'or", "'or ", "' ", 'or 1=', 'union ', 'sleep(1', 'concat(', '; ', ';insert into a ', ';update a set b ', '< ', '<a ', '<a onload ',
+            'javascript:a ', '../', '../a', '/etc', '` ', 'O:1:"a', '/*', '/* ', '/phpunit/', '/phpunit/a/', 'document ', 'eval( '];
+        $rules = array_merge(Rules::parameters(), Rules::paths(), Rules::agents());
+        $began = microtime(true);
+        $size = 65536;
+
+        foreach ($starts as $start) {
+            foreach ([$start, $start.str_repeat(' ', 300), $start.str_repeat('a', 300), $start.str_repeat(' ', $size)] as $unit) {
+                foreach (['', "='", '('] as $end) {
+                    Rules::find(str_repeat($unit, (int) ceil($size / strlen($unit))).$end, $rules);
+                }
+            }
+        }
+
+        // 300 texts. With a single pattern that tries again and again, one of them takes longer than this.
+        $this->assertLessThan(ini_get('pcre.jit') ? 10 : 40, microtime(true) - $began);
+    }
+
+    public function test_an_attack_cannot_hide_behind_padding(): void
+    {
+        $attack = "1' UNION SELECT 1";
+        $this->assertSame('sqli.union_select', $this->inspect(array_fill(0, 1001, "it's") + ['z' => $attack])['id']);
+        $this->assertSame('sqli.union_select', $this->inspect(['a' => str_repeat(' ', 65536).$attack])['id']);
+        $this->assertSame('sqli.union_select', $this->inspect(['a' => str_repeat('b', 3000000), 'z' => $attack])['id']);
+        $this->assertSame('sqli.union_select', $this->inspect(['a' => ';base64,'.str_repeat('b', 3000000).$attack])['id']);
+        $this->assertSame('xss.script_tag', $this->inspect(['a' => '/*'.str_repeat('/*', 40000).'<script>'])['id']);
+
+        $deep = $attack;
+
+        for ($i = 0; $i < 60; $i++) {
+            $deep = ['a' => $deep];
+        }
+
+        $this->assertSame('sqli.union_select', $this->inspect($deep)['id']);
+    }
+
+    public function test_more_than_can_be_looked_at_is_refused(): void
+    {
+        $large = ['a' => str_repeat("it's ", 500000), 'z' => "1' UNION SELECT 1"];
+        $hit = $this->inspect($large);
+        $this->assertSame([Rules::LIMIT, 'form:a', true], [$hit['id'], $hit['location'], $hit['refuse']]);
+        $this->assertFalse((new Firewall($this->config(['firewall' => ['mode' => 'log']])))->inspect(self::request('POST', '/', $large))['refuse']);
+        $this->assertSame(Rules::LIMIT, $this->inspect(array_fill(0, 11000, "it's"))['id']);
+
+        $towerhound = $this->towerhound();
+        $this->assertSame(413, $towerhound->check(self::request('POST', '/', $large))->status);
+        $this->assertSame(Rules::LIMIT, $towerhound->services()->events->latest(1)[0]['rule']);
+
+        // Files that are encoded in a field, and long lists of plain values, are not what this is about.
+        $file = base64_encode(random_bytes(3000000));
+        $this->assertNull($this->inspect(['a' => $file, 'b' => 'data:image/png;base64,'.$file]));
+        $this->assertNull($this->inspect(['html' => '<p>It\'s me:</p><img src="data:image/png;base64,'.$file.'">']));
+        $this->assertNull($this->inspect(array_fill(0, 50000, 'plain')));
+    }
+
+    public function test_a_pattern_that_gives_up_has_not_found_nothing(): void
+    {
+        $old = (string) ini_get('pcre.backtrack_limit');
+        ini_set('pcre.backtrack_limit', '10');
+
+        try {
+            $this->assertSame(Rules::LIMIT, Rules::find(str_repeat('ab', 1000).'c.', [['x', 'x', '/(*NO_JIT)(?:a|b|ab)*c$/']])['id']);
+        } finally {
+            ini_set('pcre.backtrack_limit', $old);
+        }
+    }
+
+    public function test_json_is_found_whatever_its_type_says(): void
+    {
+        $attack = '{"a":"1\u0027 UNION SELECT 1"}';
+
+        foreach (['application/json', 'text/plain', 'application/x-www-form-urlencoded', ''] as $type) {
+            $this->assertSame('json:a', (new Firewall($this->config()))->inspect(self::send(" \n".$attack, $type))['location'], $type);
+        }
+
+        $deep = str_repeat('{"a":', 400).'"1\u0027 UNION SELECT 1"'.str_repeat('}', 400);
+        $this->assertSame('sqli.union_select', (new Firewall($this->config()))->inspect(self::send($deep, 'application/json'))['id']);
+        $this->assertSame('sqli.union_select', (new Firewall($this->config()))->inspect(self::send('"1\u0027 UNION SELECT 1"', 'application/json'))['id']);
+        $this->assertSame('sqli.union_select', (new Firewall($this->config()))->inspect(self::send("{\"\xff\":1,\"a\":\"1' UNION SELECT 1\"}", 'application/json'))['id']);
+
+        $deeper = str_repeat('[', 600).str_repeat(']', 600);
+        $this->assertSame(Rules::LIMIT, (new Firewall($this->config()))->inspect(self::send($deeper, 'application/json'))['id']);
+        $this->assertSame(Rules::LIMIT, (new Firewall($this->config()))->inspect(self::send('["'.str_repeat('a', 9000000).'"]', 'text/plain'))['id']);
+        $this->assertSame(Rules::LIMIT, (new Firewall($this->config()))->inspect(self::send(str_repeat(' ', 9000000).$attack, 'text/plain'))['id']);
+
+        $this->assertNull((new Firewall($this->config()))->inspect(self::send("\x89PNG".str_repeat('x', 9000000), 'image/png', 'PUT')));
+        $this->assertNull((new Firewall($this->config()))->inspect(self::send('', 'application/json')));
+    }
+
+    public function test_a_form_that_php_does_not_read(): void
+    {
+        $request = self::send('a=1&b='.rawurlencode("1' UNION SELECT 1"), 'application/x-www-form-urlencoded', 'PUT');
+        $this->assertSame('form:b', (new Firewall($this->config()))->inspect($request)['location']);
+    }
+
+    public function test_which_fields_hold_a_secret(): void
+    {
+        foreach (['password', 'user_password', 'newPassword', 'password_confirmation', 'pass', 'user_pass', 'userpass', 'newPass', 'pwd', 'passwd', '_token', 'csrf_token', 'api_token', 'csrftoken', 'client_secret', 'clientSecret'] as $name) {
+            $this->assertNull($this->inspect([$name => "1' UNION SELECT 1"]), $name);
+        }
+
+        foreach (['passenger', 'compass', 'bypass', 'passport_no', 'secretary', 'tokenize', 'passage'] as $name) {
+            $this->assertNotNull($this->inspect([$name => "1' UNION SELECT 1"]), $name);
+        }
+    }
+
+    public function test_the_name_of_a_field_is_logged_in_part(): void
+    {
+        $this->assertSame(100, strlen($this->inspect([str_repeat('a', 5000) => ['b' => "1' UNION SELECT 1"]])['location']));
     }
 }

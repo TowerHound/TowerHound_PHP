@@ -26,6 +26,10 @@ $config['login']['lockout_minutes'] = 30;
 // IP addresses and networks that are never blocked.
 $config['allow'] = [];
 
+// Whether visitors come through Cloudflare. true: always. false: never. null: when the domain in $config['base_url'] points
+// there. Close direct access to your server as well, see the README.
+$config['cloudflare'] = null;
+
 // The panel can see this application but not change anything on it.
 $config['monitor_only'] = false;
 

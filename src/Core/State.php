@@ -12,13 +12,15 @@ final class State
     private const DEFAULTS = [
         'blocks' => [], // address or network => {time of the block, time it ends or 0 for never}
         'allow' => [],  // addresses that are never blocked, on top of the configuration
-        'locks' => [],  // visitor => {until, failed logins, paths that take no more logins}
+        'locks' => [],  // visitor => {until, failed logins, requests that are refused, how many more}, see LoginGuard
         'live' => 0,    // time until which requests are recorded for the panel
         'next' => 0,    // time of the next report, 0 while the application is not connected
         'own' => [],    // addresses of this server
         'last' => 0,    // time of the last report
         'seen' => 0,    // last request of a visitor that got as far as this file, noted once an hour
         'proxy' => '',  // what is wrong with the addresses of visitors, see TowerHound::addressProblem()
+        'cloudflare' => false, // whether the domain of the application points to Cloudflare, see Visitors
+        'cloudflare_at' => 0,  // when that was looked up
     ];
 
     /** @var Store */

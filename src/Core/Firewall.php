@@ -7,15 +7,27 @@ namespace TowerHound\Core;
 /** Compares the content of a request with the rules. */
 final class Firewall
 {
-    private const MAX_VALUES = 1000;
+    /**
+     * How much of a request is looked at: bytes of text, not counting files that are encoded in it. The rules take less than
+     * 0.1 s for this. More is refused, or only logged, like an attack: it would be the way around the firewall.
+     */
+    private const MAX_WORK = 2097152;
 
-    private const MAX_DEPTH = 8;
+    /** What a value costs on top of its bytes: looking at a short one, and stepping over one that needs no look. */
+    private const VALUE = 200;
+
+    private const PLAIN = 8;
+
+    private const TOO_MUCH = ['id' => Rules::LIMIT, 'category' => Rules::LIMIT, 'excerpt' => 'More than the firewall looks at'];
+
+    /** Bytes of the name of a field that are logged. */
+    private const MAX_LOCATION = 100;
 
     /** @var Config */
     private $config;
 
     /** @var int */
-    private $seen = 0;
+    private $work = 0;
 
     /** @var array<string, string>|null first match that is only logged */
     private $logged;
@@ -36,7 +48,7 @@ final class Firewall
             return null;
         }
 
-        $this->seen = 0;
+        $this->work = 0;
         $this->logged = null;
         $hit = $this->find($request);
 
@@ -52,11 +64,12 @@ final class Firewall
     {
         $rules = Rules::parameters();
 
-        return self::at('user-agent', Rules::match($request->agent, Rules::agents()))
-            ?? self::at('path', Rules::match($request->path(), Rules::paths()))
-            ?? $this->walk($request->query, 'query', $rules, 0, true)
-            ?? $this->walk($request->form, 'form', $rules, 0, $this->config->blockHtml)
-            ?? ($request->json === null ? null : $this->walk($request->json, 'json', $rules, 0, $this->config->blockHtml));
+        return self::at('user-agent', Rules::find($request->agent, Rules::agents()))
+            ?? self::at('path', Rules::find($request->path(), Rules::paths()))
+            ?? $this->walk($request->query, 'query', $rules, true)
+            ?? $this->walk($request->form, 'form', $rules, $this->config->blockHtml)
+            ?? $this->walk($request->json, 'json', $rules, $this->config->blockHtml)
+            ?? ($request->isTooLarge ? self::at('json', self::TOO_MUCH) : null);
     }
 
     /**
@@ -66,26 +79,24 @@ final class Firewall
      *                      the frameworks escape what they show, so in forms it is only logged unless configured.
      * @return array<string, string>|null
      */
-    private function walk(array $data, string $location, array $rules, int $depth, bool $html): ?array
+    private function walk(array $data, string $location, array $rules, bool $html): ?array
     {
-        if ($depth > self::MAX_DEPTH) {
-            return null;
-        }
-
         foreach ($data as $key => $value) {
-            if (++$this->seen > self::MAX_VALUES) {
-                return null;
+            $at = $location;
+            $hit = null;
+            $isSecret = false;
+
+            if (is_string($key)) {
+                $at = substr($location.':'.substr($key, 0, self::MAX_LOCATION), 0, self::MAX_LOCATION);
+                $hit = $this->judge(self::at($at, $this->match($key, $rules)), $html);
+                $isSecret = self::isSecret(substr($key, 0, self::MAX_LOCATION));
             }
 
-            $key = (string) $key;
-            $at = $location.':'.$key;
-            $hit = $this->judge(self::at($at, Rules::match($key, $rules)), $html);
-
-            if ($hit === null && ! self::isSecret($key)) {
+            if ($hit === null && ! $isSecret) {
                 if (is_array($value)) {
-                    $hit = $this->walk($value, $at, $rules, $depth + 1, $html);
+                    $hit = $this->walk($value, $at, $rules, $html);
                 } elseif (is_string($value)) {
-                    $hit = $this->judge(self::at($at, Rules::match($value, $rules)), $html);
+                    $hit = $this->judge(self::at($at, $this->match($value, $rules)), $html);
                 }
             }
 
@@ -95,6 +106,22 @@ final class Firewall
         }
 
         return null;
+    }
+
+    /**
+     * @param  array<int, array{string, string, string}>  $rules
+     * @return array{id: string, category: string, excerpt: string}|null
+     */
+    private function match(string $value, array $rules): ?array
+    {
+        $text = Rules::reduce($value);
+        $this->work += $text === '' ? self::PLAIN + (strlen($value) >> 4) : self::VALUE + strlen($text);
+
+        if ($this->work > self::MAX_WORK) {
+            return self::TOO_MUCH;
+        }
+
+        return $text === '' ? null : Rules::find($text, $rules);
     }
 
     /**
@@ -123,10 +150,13 @@ final class Firewall
         return $hit === null ? null : $hit + ['location' => $location];
     }
 
-    /** A password may hold any character. It is neither looked at nor logged. */
+    /** A password may hold any character. It is neither looked at nor logged. Words that only contain "pass" are not one. */
     private static function isSecret(string $key): bool
     {
-        return preg_match('/^pwd$|pass|secret|token/i', $key) === 1;
+        // newPass -> new_Pass
+        $words = (string) preg_replace('/(?<=[a-z0-9])(?=[A-Z])/', '_', $key);
+
+        return preg_match('/passw(?:or)?[dt]|passphrase|passcode|(?:^|[^a-z])(?:user|login|new|old|re)?(?:pass|pwd|secret|token)(?:$|[^a-z])|(?:csrf|xsrf|access|refresh|auth|api|client)(?:token|secret)$/i', $words) === 1;
     }
 
     private function isExcepted(string $path): bool

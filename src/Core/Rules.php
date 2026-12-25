@@ -25,16 +25,21 @@ final class Rules
 
     public const PROBE = 'probe';
 
-    /** Bytes of one value that are looked at. */
-    private const MAX_VALUE = 65536;
+    /** Rule and category of a request that is too much to look at. */
+    public const LIMIT = 'request.limit';
 
-    /** @return array<int, array{string, string, string}> {id, category, pattern} for the query string, form fields and JSON */
+    /**
+     * The time a pattern takes may only grow in step with the text: "++", "*+" and "(?>" keep it from trying again what
+     * cannot match, and (*SKIP) from starting again where it was before. RulesTest measures this for every pattern.
+     *
+     * @return array<int, array{string, string, string}> {id, category, pattern} for the query string, form fields and JSON
+     */
     public static function parameters(): array
     {
         return [
             // SQL injection.
             ['sqli.union_select', self::SQLI, '/\bunion(?:\s+(?:all|distinct))?[\s(]+select\b/i'],
-            ['sqli.tautology', self::SQLI, '/[\'"`)]\s*(?:or|and|\|\||&&)\s*\(?\s*([\'"`]?)(\w+)\1\s*(?:=|<=>|like)\s*[\'"`]?\2\b/i'],
+            ['sqli.tautology', self::SQLI, '/[\'"`)]\s*+(?:or|and|\|\||&&)\s*+(?:\(\s*+)?([\'"`]?)(\w++)\1\s*+(?:=|<=>|like)\s*+[\'"`]?\2\b/i'],
             ['sqli.numeric_tautology', self::SQLI, '/\b(?:or|and)\s+(\d+)\s*=\s*\1\s*(?:--|#|\/\*|;|$)/i'],
             ['sqli.time_based', self::SQLI, '/\b(?:sleep|pg_sleep)\s*\(\s*\d+(?:\.\d+)?\s*\)|\bbenchmark\s*\(\s*\d+\s*,|\bwaitfor\s+delay\s+[\'"]\d/i'],
             ['sqli.schema_probe', self::SQLI, '/\binformation_schema\b|\bmysql\.user\b|\bsys\.(?:schema|user)_/i'],
@@ -44,14 +49,14 @@ final class Rules
 
             // Cross-site scripting.
             ['xss.script_tag', self::XSS, '/<\s*script\b/i'],
-            ['xss.event_handler', self::XSS, '/<[a-z][^>]*[\s\/"\']on(?:error|load|mouseover|mouseenter|focus|focusin|blur|click|toggle|begin|animationstart|pointerover|pageshow)\s*=/i'],
+            ['xss.event_handler', self::XSS, '/<[a-z](?:[^>]*[\s\/"\']on(?:error|load|mouseover|mouseenter|focus|focusin|blur|click|toggle|begin|animationstart|pointerover|pageshow)\s*+=|[^>]*+(*SKIP)(*FAIL))/i'],
             ['xss.js_uri', self::XSS, '/\b(?:java|vb)script\s*:\s*[\w.$\[\]\'"]+\s*[(`=]/i'],
             ['xss.embed_tag', self::XSS, '/<\s*(?:iframe|frame|frameset|object|embed|applet)\b/i'],
             ['xss.cookie_access', self::XSS, '/\bdocument\s*\.\s*cookie\b/i'],
 
             // Path traversal and file inclusion.
             ['lfi.traversal', self::LFI, '/(?:\.\.[\\\\\/]){2,}/'],
-            ['lfi.config_file', self::LFI, '/\.\.[\\\\\/].{0,200}?(?:wp-config\.php|\.htaccess|\.env\b|\.git\/)/i'],
+            ['lfi.config_file', self::LFI, '/\.\.[\\\\\/](?:(?!\.\.[\\\\\/]).){0,200}?(?:wp-config\.php|\.htaccess|\.env\b|\.git\/)/i'],
             ['lfi.system_file', self::LFI, '/(?:^|[\\\\\/])(?:etc[\\\\\/](?:passwd|shadow|group|hosts)|proc[\\\\\/]self[\\\\\/]|windows[\\\\\/]win\.ini|boot\.ini)\b/i'],
             ['lfi.stream_wrapper', self::LFI, '/\b(?:php|phar|zip|glob|expect|data|file):\/\//i'],
 
@@ -69,7 +74,7 @@ final class Rules
     {
         return [
             ['probe.sensitive_file', self::PROBE, '/\/(?:\.(?:git|svn|hg)\/|(?:\.env(?:\.\w+)?|\.DS_Store|\.htpasswd|(?:backup|dump|db|database)\.(?:sql|tar|tar\.gz|zip))$)/i'],
-            ['probe.app_internals', self::PROBE, '/\/(?:phpunit\/(?:[\w-]+\/)*eval-stdin\.php$|(?:storage|writable|application)\/logs\/)/i'],
+            ['probe.app_internals', self::PROBE, '/\/(?:phpunit\/(?:(?!phpunit\/)[\w-]++\/)*+eval-stdin\.php$|(?:storage|writable|application)\/logs\/)/i'],
             ['lfi.traversal', self::LFI, '/(?:\.\.[\\\\\/]){2,}/'],
             ['xss.script_tag', self::XSS, '/<\s*script\b/i'],
         ];
@@ -83,28 +88,43 @@ final class Rules
         ];
     }
 
+    /** What the rules for parameters have to look at. Plain words, numbers, slugs, email addresses and encoded files cannot match. */
+    public static function reduce(string $value): string
+    {
+        if (preg_match('/^[\w@.,+\-]*+$/D', $value) === 1
+            || (preg_match('/^(?:data:[\w.+\/-]*+;base64,)?[a-z0-9+\/]*+={0,2}$/iD', $value) === 1 && preg_match('/(?:^|\/)(?:etc|proc\/self)\//i', $value) === 0)) {
+            return '';
+        }
+
+        // Editors put pictures into their HTML.
+        return strlen($value) < 1000 ? $value : preg_replace('/;base64,[a-z0-9+\/]{100,}+={0,2}/i', ';base64,', $value) ?? $value;
+    }
+
     /**
      * The first rule that matches.
      *
      * @param  array<int, array{string, string, string}>  $rules
      * @return array{id: string, category: string, excerpt: string}|null
      */
-    public static function match(string $value, array $rules): ?array
+    public static function find(string $value, array $rules): ?array
     {
-        // Plain words, numbers, slugs and email addresses cannot carry anything these rules look for.
-        if ($value === '' || preg_match('/^[\w@.,+\-]*$/D', $value) === 1) {
-            return null;
-        }
-
-        $text = self::normalize(substr($value, 0, self::MAX_VALUE));
+        $text = self::normalize($value);
+        $limit = null;
 
         foreach ($rules as [$id, $category, $pattern]) {
-            if (preg_match($pattern, $text, $found, PREG_OFFSET_CAPTURE) === 1) {
+            $result = preg_match($pattern, $text, $found, PREG_OFFSET_CAPTURE);
+
+            if ($result === 1) {
                 return ['id' => $id, 'category' => $category, 'excerpt' => self::excerpt(substr($text, max(0, $found[0][1] - 30), 120))];
+            }
+
+            if ($result === false) {
+                // PHP gave up (pcre.backtrack_limit). That is not the same as nothing found.
+                $limit = ['id' => self::LIMIT, 'category' => self::LIMIT, 'excerpt' => $id.': '.preg_last_error()];
             }
         }
 
-        return null;
+        return $limit;
     }
 
     /** Undoes repeated URL encoding and removes null bytes and SQL comments ("UNION/**\/SELECT"). */
@@ -122,7 +142,15 @@ final class Rules
 
         $value = str_replace("\0", '', $value);
 
-        return preg_replace('#/\*.*?\*/#s', ' ', $value) ?? $value;
+        $text = '';
+        $at = 0;
+
+        while (($open = strpos($value, '/*', $at)) !== false && ($close = strpos($value, '*/', $open + 2)) !== false) {
+            $text .= substr($value, $at, $open - $at).' ';
+            $at = $close + 2;
+        }
+
+        return $text.substr($value, $at);
     }
 
     /** One line of printable text. */

@@ -22,7 +22,7 @@ final class Requests
         }
 
         $server = $laravel->server->all();
-        $request = new Request($laravel->getRealMethod(), $laravel->getRequestUri(), Ip::behindCloudflare($server, Ip::valid($laravel->ip())));
+        $request = new Request($laravel->getRealMethod(), $laravel->getRequestUri(), Ip::valid($laravel->ip()));
         $request->server = $server;
         $request->agent = (string) $laravel->headers->get('User-Agent');
         $request->query = $laravel->query->all();
@@ -30,9 +30,12 @@ final class Requests
 
         if (! $laravel->isJson()) {
             $request->form = $laravel->request->all();
-        } elseif (strlen($laravel->getContent()) <= Request::MAX_JSON) {
-            $request->json = Request::decode($laravel->getContent());
         }
+
+        // As a stream: a large file must not be read into memory for this.
+        $body = $laravel->getContent(true);
+        $request->read($body, (string) $laravel->headers->get('Content-Type'));
+        rewind($body);
 
         $laravel->attributes->set(self::KEY, $request);
 

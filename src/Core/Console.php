@@ -174,6 +174,8 @@ final class Console
             $this->line('Warning', 'Visitors arrive with a private address. Login lockouts and IP blocks do nothing until the framework trusts your proxy.');
         } elseif ($state['proxy'] === 'proxy') {
             $this->line('Warning', 'Visitors seem to arrive with the address of a proxy. Tell the framework about it, or a lockout hits everybody.');
+        } elseif ($state['proxy'] === 'cloudflare') {
+            $this->line('Warning', 'Requests arrive from Cloudflare, but '.($config->url ?: 'the address of the application').' does not point there. If visitors come through Cloudflare, set "cloudflare" to true, or a lockout hits everybody.');
         }
 
         foreach (Blocks::active($state) as $range => $block) {

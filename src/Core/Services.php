@@ -19,6 +19,9 @@ final class Services
     /** @var Blocks */
     public $blocks;
 
+    /** @var Visitors */
+    public $visitors;
+
     /** @var Firewall */
     public $firewall;
 
@@ -46,10 +49,12 @@ final class Services
             throw new \RuntimeException('No storage directory is configured.');
         }
 
+        Boundary::useDirectory($config->storage);
         $this->config = $config;
         $this->store = new Store($config->storage);
         $this->state = new State($this->store);
         $this->blocks = new Blocks($this->state, $config->allow);
+        $this->visitors = new Visitors($config, $this->state);
         $this->firewall = new Firewall($config);
         $this->logins = new LoginGuard($config, $this->store, $this->state, $this->blocks);
         $this->events = new EventLog($this->store);

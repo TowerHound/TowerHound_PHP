@@ -35,6 +35,11 @@ final class Reply
         return self::refusal(403, 'Request blocked', 'This request was blocked because it looks like an attack. If you believe this is a mistake, contact the owner of this site.', $json);
     }
 
+    public static function tooLarge(bool $json): self
+    {
+        return self::refusal(413, 'Request too large', 'This request was refused because it holds more text than can be checked for attacks. If you believe this is a mistake, contact the owner of this site.', $json);
+    }
+
     public static function blocked(bool $json): self
     {
         return self::refusal(403, 'Request blocked', 'Your address was blocked by the owner of this site. If you believe this is a mistake, contact them.', $json);

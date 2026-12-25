@@ -138,6 +138,11 @@ final class Traffic
             return '{email}';
         }
 
+        // A signed token has three parts with dots in between; a colon separates a name from its key (/bot<id>:<token>/).
+        if (preg_match('/^eyJ[\w-]*\.|:|%3A/i', $part) === 1) {
+            return '{token}';
+        }
+
         // A file extension stays: /files/<token>.pdf becomes /files/{token}.pdf.
         $dot = strrpos($part, '.');
         $dot = $dot > 0 && strlen($part) - $dot <= 6 ? $dot : strlen($part);
@@ -152,6 +157,8 @@ final class Traffic
         // alphabets are sent percent-encoded, which looks random as well until it is decoded.
         $text = rawurldecode($name);
         $random = (preg_match('/^(?=.*\d)(?=.*[A-Z])(?=.*[a-z])[A-Za-z0-9_=+-]{20,}$/', $text) === 1 && 8 * preg_match_all('/[_-]/', $text) <= strlen($text))
+            // A short code has digits in more than one place. "iPhone15Pro" does not.
+            || (preg_match('/^(?=.*[A-Z])(?=.*[a-z])[A-Za-z0-9]{8,}$/', $text) === 1 && preg_match_all('/\d+/', $text) >= 2)
             // With a single case it is told from a long word by digits in more than one place.
             || (preg_match('/^[a-z0-9]{20,}$/i', $text) === 1 && preg_match_all('/\d+/', $text) >= 2)
             || preg_match('/^[0-9a-f]{16,}$/i', $name) === 1;

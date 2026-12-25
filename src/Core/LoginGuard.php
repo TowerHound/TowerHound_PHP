@@ -17,7 +17,18 @@ final class LoginGuard
     /** Failures that are counted per visitor. */
     private const MAX_FAILURES = 200;
 
-    private const MAX_PATHS = 20;
+    /** Visitors that can be locked out at a time. Every request reads this list. With more, the locks that end first go. */
+    private const MAX_LOCKS = 1000;
+
+    /** Kinds of requests with failed logins before a lockout covers more than those. */
+    private const MAX_KINDS = 5;
+
+    /** What a lockout covers on top of the requests that failed: nothing, everything that is sent, everything. */
+    private const SENT = 1;
+
+    private const EVERYTHING = 2;
+
+    private const READ = 'r';
 
     /** @var Config */
     private $config;
@@ -43,12 +54,13 @@ final class LoginGuard
      * Notes a failed login.
      *
      * @param  string  $path  where it was sent to, empty when other things are sent there as well
+     * @param  bool  $isWrite  see Request::isWrite()
      * @return int number of failed logins when they lead to a lockout now, otherwise 0
      */
-    public function failed(string $ip, string $path): int
+    public function failed(string $ip, string $path, bool $isWrite = true): int
     {
         // An address that is not public stands for every visitor: a proxy that the application was not told about.
-        if (! $this->config->loginGuard || ! Ip::isPublic($ip) || Ip::in($ip, Ip::CLOUDFLARE)) {
+        if (! $this->config->loginGuard || ! Ip::isPublic($ip)) {
             return 0;
         }
 
@@ -59,19 +71,22 @@ final class LoginGuard
         }
 
         $visitor = Ip::visitor($ip);
-        $path = self::path($path);
+        $kind = self::kind($path, $isWrite);
         $now = time();
 
         if (self::lockedFor($state, $ip) > 0) {
-            $this->lock($visitor, 0, [$path]);
+            // The login has another address than the one we know, and probably more: /login, /index.php/login, /login/1, …
+            if (! self::covers($state, $ip, $path, $isWrite) && $kind !== '') {
+                $this->extend($visitor, $isWrite ? self::SENT : self::EVERYTHING);
+            }
 
             return 0;
         }
 
         $count = 0;
-        $paths = [];
-        $this->store->update(self::NAME, function (array $all) use ($visitor, $path, $now, &$count, &$paths): array {
-            $all[$visitor][] = [$now, $path];
+        $kinds = [];
+        $this->store->update(self::NAME, function (array $all) use ($visitor, $kind, $now, &$count, &$kinds): array {
+            $all[$visitor][] = [$now, $kind];
             $all[$visitor] = array_slice($all[$visitor], -self::MAX_FAILURES);
             $recent = array_filter($all[$visitor], function (array $failure) use ($now): bool {
                 // Those before a lockout do not count towards the next one.
@@ -80,7 +95,7 @@ final class LoginGuard
 
             if (count($recent) >= $this->config->maxAttempts) {
                 $count = count($recent);
-                $paths = array_column($recent, 1);
+                $kinds = array_column($recent, 1);
 
                 foreach (array_keys($recent) as $key) {
                     $all[$visitor][$key][2] = 1;
@@ -98,7 +113,7 @@ final class LoginGuard
         });
 
         if ($count > 0) {
-            $this->lock($visitor, $count, $paths);
+            $this->lock($visitor, $count, $kinds);
         }
 
         return $count;
@@ -115,13 +130,16 @@ final class LoginGuard
     }
 
     /**
-     * Whether a request goes where a locked visitor failed to log in.
+     * Whether the lockout of a visitor, if there is one, covers a request: it goes where the logins failed, or the visitor
+     * found another way to the login since then.
      *
      * @param  array<string, mixed>  $state
      */
-    public static function covers(array $state, string $ip, string $path): bool
+    public static function covers(array $state, string $ip, string $path, bool $isWrite): bool
     {
-        return in_array(self::path($path), array_diff($state['locks'][Ip::visitor($ip)][2] ?? [], ['']), true);
+        [, , $kinds, $more] = ($state['locks'][Ip::visitor($ip)] ?? []) + [0, 0, [], 0];
+
+        return $more === self::EVERYTHING || ($isWrite && $more === self::SENT) || in_array(self::kind($path, $isWrite), $kinds, true);
     }
 
     public function unlock(string $ip): void
@@ -154,17 +172,43 @@ final class LoginGuard
         });
     }
 
-    /** @param string[] $paths */
-    private function lock(string $visitor, int $count, array $paths): void
+    /** @param string[] $kinds */
+    private function lock(string $visitor, int $count, array $kinds): void
     {
-        $this->state->update(function (array $state) use ($visitor, $count, $paths): array {
+        $kinds = array_values(array_unique(array_filter($kinds, 'strlen')));
+        $more = 0;
+
+        if (count($kinds) > self::MAX_KINDS) {
+            $more = strpos(implode($kinds), self::READ) === false ? self::SENT : self::EVERYTHING;
+            $kinds = [];
+        }
+
+        $this->state->update(function (array $state) use ($visitor, $count, $kinds, $more): array {
             $now = time();
-            $old = $state['locks'][$visitor] ?? [0, 0, []];
-            $paths = array_slice(array_values(array_unique(array_merge($old[2], $paths))), 0, self::MAX_PATHS);
-            $state['locks'][$visitor] = $count > 0 ? [$now + $this->config->lockout, $count, $paths] : [$old[0], $old[1], $paths];
-            $state['locks'] = array_filter($state['locks'], static function (array $lock) use ($now): bool {
+            $locks = array_filter($state['locks'], static function (array $lock) use ($now): bool {
                 return $lock[0] > $now;
             });
+            $locks[$visitor] = [$now + $this->config->lockout, $count, $kinds, $more];
+
+            if (count($locks) > self::MAX_LOCKS) {
+                uasort($locks, static function (array $a, array $b): int {
+                    return $b[0] <=> $a[0];
+                });
+                $locks = array_slice($locks, 0, self::MAX_LOCKS, true);
+            }
+
+            return ['locks' => $locks] + $state;
+        });
+    }
+
+    private function extend(string $visitor, int $more): void
+    {
+        $this->state->update(static function (array $state) use ($visitor, $more): ?array {
+            if (! isset($state['locks'][$visitor]) || ($state['locks'][$visitor][3] ?? 0) >= $more) {
+                return null;
+            }
+
+            $state['locks'][$visitor][3] = $more;
 
             return $state;
         });
@@ -181,8 +225,9 @@ final class LoginGuard
         }));
     }
 
-    private static function path(string $path): string
+    /** Path and kind of a request in a few characters, however long the path is. */
+    private static function kind(string $path, bool $isWrite): string
     {
-        return $path === '' ? '' : '/'.trim(strtolower(rawurldecode($path)), '/');
+        return $path === '' ? '' : ($isWrite ? 'w' : self::READ).substr(md5(trim(strtolower(rawurldecode($path)), '/')), 0, 12);
     }
 }

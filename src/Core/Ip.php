@@ -7,10 +7,7 @@ namespace TowerHound\Core;
 /** Addresses and networks. */
 final class Ip
 {
-    /**
-     * Published Cloudflare ranges (https://www.cloudflare.com/ips/). A request from one of them came through Cloudflare, so
-     * its CF-Connecting-IP header was set by Cloudflare and can be trusted.
-     */
+    /** Published Cloudflare ranges (https://www.cloudflare.com/ips/). */
     public const CLOUDFLARE = [
         '173.245.48.0/20',
         '103.21.244.0/22',
@@ -71,8 +68,9 @@ final class Ip
      *
      * @param  array<string, mixed>  $server  $_SERVER
      * @param  string[]  $proxies
+     * @param  string  $header  in which the proxies write it, as a key of $_SERVER
      */
-    public static function client(array $server, array $proxies = []): string
+    public static function client(array $server, array $proxies = [], string $header = 'HTTP_X_FORWARDED_FOR'): string
     {
         $remote = self::valid($server['REMOTE_ADDR'] ?? '');
 
@@ -82,7 +80,7 @@ final class Ip
 
         // "client, proxy1, proxy2": each proxy adds the address it was asked from, so what a visitor made up is on the left.
         // The first address from the right that is not one of our proxies is the real one.
-        foreach (array_reverse(explode(',', self::text($server['HTTP_X_FORWARDED_FOR'] ?? ''))) as $part) {
+        foreach (array_reverse(explode(',', self::text($server[$header] ?? ''))) as $part) {
             $ip = self::valid(trim($part));
 
             if ($ip === '') {
@@ -94,11 +92,11 @@ final class Ip
             }
         }
 
-        return self::valid($server['HTTP_X_REAL_IP'] ?? '') ?: $remote;
+        return $remote;
     }
 
     /**
-     * The visitor behind Cloudflare, when the request came from there and the application did not notice.
+     * The visitor behind Cloudflare. Only for an application that is there, see Visitors.
      *
      * @param  array<string, mixed>  $server  $_SERVER
      * @param  string  $ip  address the framework worked out

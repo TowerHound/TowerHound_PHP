@@ -15,7 +15,16 @@ final class FailureTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        array_map('unlink', glob(sys_get_temp_dir().'/towerhound-*.err'));
+        self::forget();
+    }
+
+    /** As in a new process. */
+    private static function forget(): void
+    {
+        $last = new \ReflectionProperty(Boundary::class, 'last');
+        PHP_VERSION_ID < 80100 && $last->setAccessible(true);
+        $last->setValue(null, 0);
+        Boundary::useDirectory('');
     }
 
     private function assertStandsAside(TowerHound $towerhound): void
@@ -115,6 +124,25 @@ final class FailureTest extends TestCase
         $this->assertNull($this->towerhound()->check(self::request()));
         $this->towerhound()->finish(self::request(), 200, self::stay());
         $this->addToAssertionCount(1);
+    }
+
+    public function test_the_error_log_is_not_filled_and_nobody_else_can_silence_it(): void
+    {
+        mkdir($this->dir);
+
+        // The second is for when the directory could not be made.
+        foreach ([$this->dir, $this->dir.'/none'] as $i => $directory) {
+            for ($process = 0; $process < 3; $process++) {
+                self::forget();
+                Boundary::useDirectory($directory);
+                Boundary::note(new \RuntimeException('Problem '.$i));
+            }
+
+            $this->assertSame(1, substr_count((string) file_get_contents($this->dir.'.log'), 'Problem '.$i));
+        }
+
+        $this->assertFileExists($this->dir.'/last-problem');
+        $this->assertFileExists($this->dir.'/none-last-problem');
     }
 
     public function test_warnings_and_exceptions_end_at_the_boundary(): void

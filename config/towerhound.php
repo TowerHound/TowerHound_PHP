@@ -30,6 +30,10 @@ return [
     // IP addresses and networks that are never blocked: an array, or a list with commas in the environment.
     'allow' => env('TOWERHOUND_ALLOW', ''),
 
+    // Whether visitors come through Cloudflare. true: always. false: never. null: when the domain in APP_URL points there.
+    // Close direct access to your server as well, see the README.
+    'cloudflare' => env('TOWERHOUND_CLOUDFLARE'),
+
     // The panel can see this application but not change anything on it.
     'monitor_only' => env('TOWERHOUND_MONITOR_ONLY', false),
 
