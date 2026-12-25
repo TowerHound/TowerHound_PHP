@@ -276,6 +276,7 @@ foreach ($servers as $server) {
 
     if ($setup['kind'] !== 'laravel') {
         $is('an attack in a form with another type', $visit('PUT', '/echo', 'a='.rawurlencode("1' UNION SELECT 1"), VISITOR, ['Content-Type' => 'text/plain']), 403);
+        $is('an attack in a form that is JSON as well', $visit('PUT', '/echo', '{"a":"&id=1\'+UNION+SELECT+password+FROM+users&b=","a":1}'), 403);
     }
 
     $is('an attack behind blanks', $visit('POST', '/echo', ['a' => str_repeat(' ', 70000).'../../../../etc/passwd']), 403);

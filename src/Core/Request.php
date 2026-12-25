@@ -138,7 +138,7 @@ final class Request
             $this->json = is_string($data) ? [$data] : (is_array($data) ? $data : []);
         }
 
-        if (($isForm || $isRaw) && $this->json === []) {
+        if ($isForm || $isRaw) {
             @parse_str($text, $fields); // It warns when there are more fields than PHP takes (max_input_vars).
             // In a file, chance makes fields as well. Those that an application asks for have a plain name.
             $this->form = $isForm ? $fields : array_filter($fields, static function ($name): bool {

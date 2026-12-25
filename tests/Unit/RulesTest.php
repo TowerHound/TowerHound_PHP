@@ -258,6 +258,13 @@ final class RulesTest extends TestCase
 
         $this->assertSame('form:id', (new Firewall($this->config()))->inspect(self::send('["'.$attack, 'text/plain', 'PUT', true))['location']);
 
+        // Valid JSON, in which the second "a" replaces the first, is still a form for whoever reads it as one.
+        $both = '{"a":"&id=1\'+UNION+SELECT+password+FROM+users&b=","a":1}';
+
+        foreach (['text/plain', 'application/json', 'application/x-www-form-urlencoded'] as $type) {
+            $this->assertSame('form:id', (new Firewall($this->config()))->inspect(self::send($both, $type, 'PUT', true))['location'], $type);
+        }
+
         // A large file is not refused, but what was not looked at is noted.
         $file = random_bytes(9000000);
         $file[0] = 'x';
