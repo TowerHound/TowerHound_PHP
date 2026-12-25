@@ -167,7 +167,7 @@ CI does the latter for the oldest and the newest supported version of each frame
 
 ## Security
 
-Please do not report vulnerabilities in a public issue. Write to us through [towerhound.com](https://towerhound.com).
+Please report vulnerabilities to security@towerhound.com, not in a public issue.
 
 ## License
 
