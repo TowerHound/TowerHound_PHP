@@ -1,0 +1,44 @@
+{
+    "name": "towerhound/php",
+    "description": "TowerHound security for PHP applications: request firewall, login protection and IP blocking for Laravel, CodeIgniter 4 and CodeIgniter 3.",
+    "keywords": ["security", "firewall", "waf", "brute-force", "laravel", "codeigniter"],
+    "homepage": "https://towerhound.com",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^7.3 || ^8.0",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-sodium": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^9.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "TowerHound\\Core\\": "src/Core/",
+            "TowerHound\\Laravel\\": "src/Laravel/",
+            "TowerHound\\CodeIgniter4\\": "src/CodeIgniter4/",
+            "TowerHound\\CodeIgniter3\\": "src/CodeIgniter3/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "TowerHound\\Tests\\": "tests/Unit/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "TowerHound\\Laravel\\TowerHoundServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable"
+}
