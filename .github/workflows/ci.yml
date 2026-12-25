@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1' # New releases of the frameworks
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, sodium
+          ini-values: error_reporting=-1
+          tools: composer:v2
+          coverage: none
+      - name: Syntax check
+        run: find src config tests -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+      - run: composer validate --strict
+      - run: composer install --no-interaction --no-progress
+      - run: vendor/bin/phpunit
+
+  applications:
+    name: ${{ matrix.framework }} ${{ matrix.version }}, PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported version, then the newest, and those in between that differ in what we depend on.
+          - { framework: laravel, version: '8.0.0', php: '7.3' }
+          - { framework: laravel, version: '13', php: '8.5' }
+          - { framework: codeigniter4, version: '4.1.0', php: '7.3' }
+          - { framework: codeigniter4, version: '4.3.0', php: '7.4' } # $proxyIPs is a map
+          - { framework: codeigniter4, version: '4.7.3', php: '8.2' } # last with the visitor's own X-Forwarded-For first
+          - { framework: codeigniter4, version: '4.7', php: '8.5' }
+          - { framework: codeigniter3, version: '3.1.0', php: '7.3' }
+          - { framework: codeigniter3, version: '3.1.13', php: '8.5' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, dom, intl, mbstring, pdo_sqlite, sodium, zip
+          tools: composer:v2
+          coverage: none
+        env:
+          fpm: true
+      - run: php tests/apps/run.php ${{ matrix.framework }} ${{ matrix.version }}
+        env:
+          PHP_FPM: php-fpm${{ matrix.php }}
+      - name: Logs
+        if: failure()
+        run: tail -n 100 build/*/*.log build/*/app/storage/logs/*.log build/*/app/writable/logs/*.log || true
