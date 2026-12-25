@@ -335,7 +335,10 @@ foreach ($servers as $server) {
             return $request['body']['requests'];
         }, received('/traffic')));
     };
-    check('live traffic', until(static function () use ($seen): bool {
+    check('live traffic', until(static function () use ($seen, $visit, $detached): bool {
+        // While a delivery is on its way, what comes in waits for the next visitor.
+        $detached && usleep(500000) === null && $visit('GET', '/');
+
         return in_array(['/missing/{token}', 404, VISITOR], array_map(static function (array $request): array {
             return [$request['path'], $request['status'], $request['ip']];
         }, $seen()), true);

@@ -39,8 +39,8 @@ final class Boundary
         }
     }
 
-    /** Never throws. The trace stays out, it can hold values of the request. */
-    private static function note(\Throwable $e): void
+    /** Writes a problem to the error log. Never throws. The trace stays out, it can hold values of the request. */
+    public static function note(\Throwable $e): void
     {
         $marker = sys_get_temp_dir().'/towerhound-'.md5(__DIR__).'.err';
         $last = @filemtime($marker);

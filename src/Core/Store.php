@@ -47,7 +47,7 @@ final class Store
         $data = json_decode((string) substr($text, strlen(self::GUARD)), true);
 
         if (! is_array($data)) {
-            throw new \RuntimeException("The file $name in the storage directory is damaged.");
+            throw new Damaged("The file $name in the storage directory is damaged.");
         }
 
         return $data;
@@ -66,7 +66,7 @@ final class Store
         try {
             try {
                 $data = $this->read($name);
-            } catch (\RuntimeException $e) {
+            } catch (Damaged $e) {
                 // Kept for whoever wants to look at it. A damaged file must not keep the protection off for good.
                 rename($this->path($name), $this->path($name.'-damaged'));
                 $data = [];

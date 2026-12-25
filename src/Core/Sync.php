@@ -83,6 +83,7 @@ final class Sync
 
         if ($connection['state'] === Connection::NONE) {
             $this->tidy();
+            $this->state->set(['next' => 0]);
 
             return 'not_connected';
         }

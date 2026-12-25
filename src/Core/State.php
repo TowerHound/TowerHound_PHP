@@ -32,6 +32,15 @@ final class State
     /** @return array<string, mixed> */
     public function get(): array
     {
+        try {
+            return self::complete($this->store->read(self::NAME));
+        } catch (Damaged $e) {
+            Boundary::note($e);
+        }
+
+        // Every request needs this file, so it starts over at once. A connected application finds its way back with a report.
+        $this->set(['next' => time()]);
+
         return self::complete($this->store->read(self::NAME));
     }
 

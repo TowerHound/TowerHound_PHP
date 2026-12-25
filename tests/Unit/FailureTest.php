@@ -82,10 +82,24 @@ final class FailureTest extends TestCase
         $this->assertNull($towerhound->check(self::request()));
         $this->assertStringContainsString('damaged', (string) file_get_contents($this->dir.'.log'));
 
-        // The next change starts over and keeps the old file for whoever wants to look at it.
-        $this->assertSame('', $towerhound->services()->blocks->add(self::VISITOR, 0));
-        $this->assertNotNull($towerhound->check(self::request()));
+        // It starts over at once and keeps the old file for whoever wants to look at it.
         $this->assertFileExists($this->dir.'/state-damaged.php');
+        $this->assertNotNull($towerhound->check(self::request('GET', '/?q=%3Cscript%3E')));
+        $this->assertGreaterThan(0, $towerhound->services()->state->get()['next']);
+        $towerhound->services()->sync->run();
+        $this->assertSame(0, $towerhound->services()->state->get()['next']);
+    }
+
+    public function test_a_lock_that_hangs(): void
+    {
+        $towerhound = $this->towerhound();
+        $towerhound->services()->blocks->add('8.8.8.8', 0);
+        $lock = $towerhound->services()->store->lock('state', true);
+        $began = microtime(true);
+        $towerhound->finish(self::request(), 200, self::stay());
+        $this->assertLessThan(3, microtime(true) - $began);
+        $this->assertStringContainsString('does not let go', (string) file_get_contents($this->dir.'.log'));
+        $lock->release();
     }
 
     public function test_a_file_with_other_content_than_expected(): void

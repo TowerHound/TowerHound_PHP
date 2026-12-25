@@ -7,6 +7,9 @@ namespace TowerHound\Core;
 /** A lock that ends with the process at the latest, so a request that is cut off never leaves it behind. */
 final class Lock
 {
+    /** Longest time in seconds that somebody waits. */
+    private const PATIENCE = 2;
+
     /** @var resource|null */
     private $file;
 
@@ -24,10 +27,18 @@ final class Lock
             throw new \RuntimeException('Cannot write to the storage directory.');
         }
 
-        if (! flock($file, $wait ? LOCK_EX : LOCK_EX | LOCK_NB)) {
-            fclose($file);
+        for ($end = microtime(true) + self::PATIENCE; ! flock($file, LOCK_EX | LOCK_NB); usleep(5000)) {
+            if (! $wait) {
+                fclose($file);
 
-            return null;
+                return null;
+            }
+
+            if (microtime(true) > $end) {
+                fclose($file);
+
+                throw new \RuntimeException('Another process does not let go of '.basename($path).'.');
+            }
         }
 
         return new self($file);
