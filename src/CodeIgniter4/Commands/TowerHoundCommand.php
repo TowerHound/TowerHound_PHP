@@ -25,6 +25,7 @@ class TowerHoundCommand extends BaseCommand
             return CLI::prompt($question);
         }, 'php spark towerhound %s');
 
-        return $console->run((string) array_shift($params), array_values(array_filter($params, 'is_string')));
+        // Old versions take every number, also 0, for a failure.
+        return $console->run((string) array_shift($params), array_values(array_filter($params, 'is_string'))) ?: null;
     }
 }
