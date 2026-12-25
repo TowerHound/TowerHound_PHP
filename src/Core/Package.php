@@ -7,7 +7,7 @@ namespace TowerHound\Core;
 /** What this package is, and whom it trusts. */
 final class Package
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.1.1';
 
     public const API = 'https://api.towerhound.com/site/v1';
 

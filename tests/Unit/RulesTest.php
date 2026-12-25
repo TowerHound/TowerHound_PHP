@@ -204,6 +204,24 @@ final class RulesTest extends TestCase
         $this->assertNull($this->inspect(array_fill(0, 24000, ['name' => 'An ordinary product', 'price' => '12.50'])));
     }
 
+    public function test_an_encoded_file_may_contain_etc_by_chance(): void
+    {
+        $file = str_repeat('abc/etc/proc/', 300000).base64_encode(random_bytes(3000));
+        $this->assertNull($this->inspect(['a' => $file]));
+        $this->assertNull($this->inspect(['a' => 'data:image/png;base64,'.$file]));
+        $this->assertNull($this->inspect(['a' => '<p>It\'s me:</p><img src="data:image/png;base64,'.$file.'">']));
+        $this->assertNull($this->towerhound()->check(self::request('POST', '/', ['a' => $file])));
+    }
+
+    public function test_a_path_is_not_taken_for_an_encoded_file(): void
+    {
+        foreach (['/etc/passwd', '/etc//passwd', '/etc/./passwd', 'etc/passwd', '/ETC/shadow', '/etc/hosts', '/etc/group', '/proc/self/environ', '/proc//self/environ', '/var/www/etc/passwd'] as $path) {
+            foreach ([$path, str_repeat('a', 1000000).'/'.$path] as $value) {
+                $this->assertSame('lfi.system_file', $this->inspect(['file' => $value])['id'] ?? null, substr($value, -40));
+            }
+        }
+    }
+
     public function test_a_pattern_that_gives_up_has_not_found_nothing(): void
     {
         $old = (string) ini_get('pcre.backtrack_limit');
