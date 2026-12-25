@@ -23,6 +23,13 @@ class Test extends BaseController
         return '['.($json['text'] ?? $this->request->getPost('text')).']';
     }
 
+    public function signin()
+    {
+        Guard::checkLogin();
+
+        return $this->login();
+    }
+
     public function login()
     {
         if ($this->request->getPost('password') === 'right') {

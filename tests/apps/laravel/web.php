@@ -45,6 +45,6 @@ Route::get('/broken', function () {
 Route::post('/echo', function (Request $request) {
     return '['.$request->input('text').']';
 })->withoutMiddleware('web');
-Route::post('/login', function (Request $request) {
+Route::post('/{path}', function (Request $request) {
     return Auth::attempt($request->only('name', 'password')) ? 'Welcome' : response('Wrong', 401);
-})->withoutMiddleware('web');
+})->where('path', 'login|signin')->withoutMiddleware('web');

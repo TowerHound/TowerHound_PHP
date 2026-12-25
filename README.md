@@ -34,16 +34,25 @@ composer require towerhound/php
 
 Nothing else to do. Logins through Laravel's authentication are watched. Reports use Laravel's scheduler, if it runs.
 
-`php artisan vendor:publish --tag=towerhound` creates `config/towerhound.php` with all settings.
+`php artisan vendor:publish --tag=towerhound` creates `config/towerhound.php` with all settings. Laravel Octane is not supported yet.
 
 ### CodeIgniter 4
 
-Nothing else to do for the firewall. [Shield](https://shield.codeigniter.com) logins are watched. If you wrote the login yourself, tell the
-package when one fails:
+Nothing else to do for the firewall. Failed [Shield](https://shield.codeigniter.com) logins are counted. If you wrote the login yourself, ask
+the package before you check a password, and tell it when one is wrong:
 
 ```php
-\TowerHound\CodeIgniter4\Guard::loginFailed();
+use TowerHound\CodeIgniter4\Guard;
+
+Guard::checkLogin();  // Ends the request with an answer if the visitor is locked out.
+
+if (! password_verify($password, $user->password)) {
+    Guard::loginFailed();
+}
 ```
+
+Without `checkLogin()`, lockouts work by address: the login is refused where it failed. The same login often has other addresses, such as
+`/index.php/login`. A locked visitor who fails at another one can send nothing more until the lockout ends, only look at pages.
 
 All settings are described in [`TowerHound.php`](src/CodeIgniter4/Config/TowerHound.php). To change one, create
 `app/Config/TowerHound.php`:
@@ -72,10 +81,14 @@ class TowerHound extends \TowerHound\CodeIgniter4\Config\TowerHound
    $hook['pre_system'][] = \TowerHound\CodeIgniter3\Guard::hook();
    ```
 
-3. Where a login fails:
+3. In your login, ask the package before you check a password, and tell it when one is wrong. The section on CodeIgniter 4 says why both:
 
    ```php
-   \TowerHound\CodeIgniter3\Guard::loginFailed();
+   \TowerHound\CodeIgniter3\Guard::checkLogin();
+
+   if (! password_verify($password, $user->password)) {
+       \TowerHound\CodeIgniter3\Guard::loginFailed();
+   }
    ```
 
 To change a setting, copy [`config/codeigniter3.php`](config/codeigniter3.php) to `application/config/towerhound.php`.
@@ -101,8 +114,22 @@ Run them as the user the website runs as, not as root.
 ## Behind a proxy or load balancer
 
 Lockouts and blocks need the address of the visitor. Tell your framework which proxies to trust: `trustProxies` in Laravel,
-`$proxyIPs` in `app/Config/App.php`, or `$config['proxy_ips']` in CodeIgniter 3. Cloudflare is recognized without that when it asks
-your server directly. `status` warns when visitors seem to arrive with the address of a proxy.
+`$proxyIPs` in `app/Config/App.php`, or `$config['proxy_ips']` in CodeIgniter 3. `status` warns when visitors seem to arrive with the
+address of a proxy.
+
+The proxy must add the address it was asked from to the header, as nginx does with `$proxy_add_x_forwarded_for`. In CodeIgniter, the
+last address that is not one of your proxies counts, not the first, which the visitor can make up.
+
+### Cloudflare
+
+When the domain of your application (`APP_URL`, `$baseURL`, `$config['base_url']`) points to Cloudflare, the package takes the visitor's
+address from Cloudflare's header. The setting `cloudflare` says so (`true`) or forbids it (`false`) whatever the domain says.
+
+**Let only Cloudflare reach your server**, with
+[authenticated origin pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/) or a
+[tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/). Allowing its addresses in the firewall is not
+enough: anybody with an account can send requests from there. Whoever reaches the server past your domain can pretend to have any
+address, and so avoid blocks and lockouts or cause them for others.
 
 ## Connecting to TowerHound
 
@@ -147,6 +174,9 @@ call contains nothing.
 
 - **HTML in forms** is logged but not refused, because editors send it for good reasons. If no form of your application accepts HTML, set
   `block_html_in_forms`.
+- **Limits**: the firewall looks at up to 2 MB of text in a request, not counting files encoded in it, and at JSON up to 8 MB and 512
+  levels. More is refused with status 413, or logged if the mode is `log`. For addresses that take more, use `except`.
+- **What it reads**: path, query, form fields and JSON. It does not look into uploaded files, XML or cookies.
 - **False alarms**: `log` shows the rule and field. Set the firewall mode to `log` to only watch, or add the path to `except`.
 - **Off switch**: `enabled` turns everything off (Laravel: `TOWERHOUND_ENABLED=false`).
 - **Files** are kept in `storage/towerhound`, `writable/towerhound` or `application/cache/towerhound`. Keep this directory between
@@ -163,7 +193,7 @@ php tests/apps/run.php laravel 13      # installs the package in a new applicati
 php tests/apps/run.php codeigniter3 3.1.0 server    # without PHP-FPM
 ```
 
-CI does the latter for the oldest and the newest supported version of each framework.
+CI does the latter for the oldest and the newest supported version of each framework, and some in between.
 
 ## Security
 

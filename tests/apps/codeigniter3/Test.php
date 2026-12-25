@@ -20,6 +20,12 @@ class Test extends CI_Controller
         echo '['.(isset($json['text']) ? $json['text'] : $this->input->post('text')).']';
     }
 
+    public function signin()
+    {
+        \TowerHound\CodeIgniter3\Guard::checkLogin();
+        $this->login();
+    }
+
     public function login()
     {
         if ($this->input->post('password') === 'right') {

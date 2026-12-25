@@ -40,10 +40,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest supported version, then the newest.
+          # The oldest supported version, then the newest, and those in between that differ in what we depend on.
           - { framework: laravel, version: '8.0.0', php: '7.3' }
           - { framework: laravel, version: '13', php: '8.5' }
           - { framework: codeigniter4, version: '4.1.0', php: '7.3' }
+          - { framework: codeigniter4, version: '4.3.0', php: '7.4' } # $proxyIPs is a map
+          - { framework: codeigniter4, version: '4.7.3', php: '8.2' } # last with the visitor's own X-Forwarded-For first
           - { framework: codeigniter4, version: '4.7', php: '8.5' }
           - { framework: codeigniter3, version: '3.1.0', php: '7.3' }
           - { framework: codeigniter3, version: '3.1.13', php: '8.5' }

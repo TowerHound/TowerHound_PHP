@@ -214,7 +214,8 @@ foreach ($servers as $server) {
 
     /** @return array{int, string, float} {status, body, seconds} */
     $visit = static function (string $method, string $uri, $body = '', string $ip = VISITOR, array $headers = []) use ($port, $public, $detached): array {
-        $type = is_array($body) ? 'application/x-www-form-urlencoded' : 'application/json';
+        $type = $headers['Content-Type'] ?? (is_array($body) ? 'application/x-www-form-urlencoded' : 'application/json');
+        unset($headers['Content-Type']);
         $body = is_array($body) ? http_build_query($body) : $body;
         $began = microtime(true);
 
@@ -269,6 +270,10 @@ foreach ($servers as $server) {
     $is('an attack in a form', $visit('POST', '/echo', ['text' => '../../../../etc/passwd']), 403);
     $is('an attack in JSON', $visit('POST', '/echo', '{"a":{"b":"../../../../etc/passwd"}}', VISITOR, ['Accept' => 'application/json']), 403, '{');
 
+    $is('an attack in JSON with another type', $visit('POST', '/echo', '{"a":"1\u0027 UNION SELECT 1"}', VISITOR, ['Content-Type' => 'text/plain']), 403);
+    $is('an attack behind blanks', $visit('POST', '/echo', ['a' => str_repeat(' ', 70000).'../../../../etc/passwd']), 403);
+    $is('more than can be looked at', $visit('POST', '/echo', ['text' => str_repeat("it's ", 500000)]), 413);
+
     // ---- Logins. ----
     $is('a login', $visit('POST', '/login', ['name' => 'jane', 'password' => 'right']), 200, 'Welcome');
 
@@ -278,8 +283,18 @@ foreach ($servers as $server) {
     }
 
     $is('the next login is refused, even with the right password', $visit('POST', '/login', ['name' => 'jane', 'password' => 'right']), 429, '', 'Welcome');
+    $is('also with an address made up in front', $visit('POST', '/login', ['name' => 'jane', 'password' => 'right'], OTHER.', '.VISITOR), 429, '', 'Welcome');
+    $is('also at a login that asks us first', $visit('POST', '/signin', ['name' => 'jane', 'password' => 'right']), 429, '', 'Welcome');
     $is('the visitor can still use the site', $visit('GET', '/'), 200, 'Hello');
+    $is('and send forms', $visit('POST', '/echo', ['text' => 'fine']), 200, '[fine]');
+    $is('another way to the login', $visit('POST', '/index.php/login', ['name' => 'jane', 'password' => 'wrong']), $setup['kind'] === 'laravel' ? 429 : 401);
+
+    if ($setup['kind'] !== 'laravel') {
+        $is('works once', $visit('POST', '/index.php//login', ['name' => 'jane', 'password' => 'right']), 429, '', 'Welcome');
+    }
+
     $is('somebody else can log in', $visit('POST', '/login', ['name' => 'jane', 'password' => 'right'], OTHER), 200, 'Welcome');
+    $is('and sign in', $visit('POST', '/signin', ['name' => 'jane', 'password' => 'right'], OTHER), 200, 'Welcome');
     $output = $console(sprintf($setup['command'], 'unlock').' '.VISITOR);
     check('unlock on the command line', $code === 0, $output);
     $is('the visitor can log in again', $visit('POST', '/login', ['name' => 'jane', 'password' => 'right']), 200, 'Welcome');

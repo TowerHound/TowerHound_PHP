@@ -19,7 +19,9 @@ final class FastCgi
             $text .= pack('NN', strlen($name) | 0x80000000, strlen($value) | 0x80000000).$name.$value;
         }
 
-        fwrite($socket, self::record(1, pack('nCx5', 1, 0)).self::record(4, $text).self::record(4, '').($body === '' ? '' : self::record(5, $body)).self::record(5, ''));
+        fwrite($socket, self::record(1, pack('nCx5', 1, 0)).self::record(4, $text).self::record(4, '').implode('', array_map(static function (string $part): string {
+            return self::record(5, $part);
+        }, $body === '' ? [] : str_split($body, 65535))).self::record(5, ''));
         $answer = '';
 
         while (strlen($head = (string) stream_get_contents($socket, 8)) === 8) {
