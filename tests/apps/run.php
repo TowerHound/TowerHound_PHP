@@ -166,6 +166,9 @@ file_put_contents($package, strtr((string) file_get_contents($package), [
 $sync = $build.'/package/src/Core/Sync.php';
 file_put_contents($sync, str_replace('WAKE_EVERY = 10;', 'WAKE_EVERY = 1;', (string) file_get_contents($sync)));
 
+// CodeIgniter 4.1 would think that it is the one being tested.
+putenv('CI');
+
 // Old versions of a framework have known holes, and Composer would not install them.
 putenv('COMPOSER_NO_SECURITY_BLOCKING=1');
 putenv('COMPOSER_NO_AUDIT=1');
