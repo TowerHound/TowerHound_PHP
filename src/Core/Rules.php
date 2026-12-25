@@ -25,6 +25,9 @@ final class Rules
 
     public const PROBE = 'probe';
 
+    /** What separates two parts of a path: "/", but also "//" and "/./". */
+    private const SLASH = '[\\\\\/]++(?:\.[\\\\\/]++)*+';
+
     /** Rule and category of a request that is too much to look at. */
     public const LIMIT = 'request.limit';
 
@@ -55,9 +58,9 @@ final class Rules
             ['xss.cookie_access', self::XSS, '/\bdocument\s*\.\s*cookie\b/i'],
 
             // Path traversal and file inclusion.
-            ['lfi.traversal', self::LFI, '/(?:\.\.[\\\\\/]){2,}/'],
+            ['lfi.traversal', self::LFI, '/(?:\.\.'.self::SLASH.'){2,}/'],
             ['lfi.config_file', self::LFI, '/\.\.[\\\\\/](?:(?!\.\.[\\\\\/]).){0,200}?(?:wp-config\.php|\.htaccess|\.env\b|\.git\/)/i'],
-            ['lfi.system_file', self::LFI, '/(?:^|[\\\\\/])(?:etc[\\\\\/](?:passwd|shadow|group|hosts)|proc[\\\\\/]self[\\\\\/]|windows[\\\\\/]win\.ini|boot\.ini)\b/i'],
+            ['lfi.system_file', self::LFI, '/(?:^|[\\\\\/])(?:etc'.self::SLASH.'(?:passwd|shadow|group|hosts)|proc'.self::SLASH.'self[\\\\\/]|windows'.self::SLASH.'win\.ini|boot\.ini)\b/i'],
             ['lfi.stream_wrapper', self::LFI, '/\b(?:php|phar|zip|glob|expect|data|file):\/\//i'],
 
             // Code and command injection.
@@ -75,7 +78,7 @@ final class Rules
         return [
             ['probe.sensitive_file', self::PROBE, '/\/(?:\.(?:git|svn|hg)\/|(?:\.env(?:\.\w+)?|\.DS_Store|\.htpasswd|(?:backup|dump|db|database)\.(?:sql|tar|tar\.gz|zip))$)/i'],
             ['probe.app_internals', self::PROBE, '/\/(?:phpunit\/(?:(?!phpunit\/)[\w-]++\/)*+eval-stdin\.php$|(?:storage|writable|application)\/logs\/)/i'],
-            ['lfi.traversal', self::LFI, '/(?:\.\.[\\\\\/]){2,}/'],
+            ['lfi.traversal', self::LFI, '/(?:\.\.'.self::SLASH.'){2,}/'],
             ['xss.script_tag', self::XSS, '/<\s*script\b/i'],
         ];
     }
@@ -92,12 +95,30 @@ final class Rules
     public static function reduce(string $value): string
     {
         if (preg_match('/^[\w@.,+\-]*+$/D', $value) === 1
-            || (preg_match('/^(?:data:[\w.+\/-]*+;base64,)?[a-z0-9+\/]*+={0,2}$/iD', $value) === 1 && preg_match('/(?:^|\/)(?:etc|proc\/self)\//i', $value) === 0)) {
+            || (preg_match('/^(?:data:\w[\w.+-]*+\/[\w.+-]++;base64,)?[a-z0-9+\/]*+={0,2}$/iD', $value) === 1 && preg_match('/(?:^|\/)(?:etc|proc)\//i', $value) === 0)) {
             return '';
         }
 
         // Editors put pictures into their HTML.
         return strlen($value) < 1000 ? $value : preg_replace('/;base64,[a-z0-9+\/]{100,}+={0,2}/i', ';base64,', $value) ?? $value;
+    }
+
+    /**
+     * PHP in a file that is encoded in a value. include() runs it, from "data:image/png;base64,…" as well as from "data://".
+     *
+     * @return array{id: string, category: string, excerpt: string}|null
+     */
+    public static function findCode(string $value): ?array
+    {
+        if (strncasecmp($value, 'data:', 5) !== 0 || ($at = stripos($value, ';base64,')) === false) {
+            return null;
+        }
+
+        $file = (string) base64_decode(substr($value, $at + 8));
+        // "<?=" is so short that every other large picture has one by chance.
+        $pattern = strlen($file) > 8192 ? '/<\?php\s/i' : '/<\?(?:php\s|=)/i';
+
+        return preg_match($pattern, $file) === 1 ? ['id' => 'rce.php_code', 'category' => self::RCE, 'excerpt' => substr($value, 0, 120)] : null;
     }
 
     /**

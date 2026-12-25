@@ -95,19 +95,6 @@ final class Ip
         return $remote;
     }
 
-    /**
-     * The visitor behind Cloudflare. Only for an application that is there, see Visitors.
-     *
-     * @param  array<string, mixed>  $server  $_SERVER
-     * @param  string  $ip  address the framework worked out
-     */
-    public static function behindCloudflare(array $server, string $ip): string
-    {
-        $visitor = self::valid(trim(self::text($server['HTTP_CF_CONNECTING_IP'] ?? '')));
-
-        return $visitor !== '' && self::in(self::text($server['REMOTE_ADDR'] ?? ''), self::CLOUDFLARE) ? $visitor : $ip;
-    }
-
     /** The address in its shortest form, empty when it is none. IPv4 inside IPv6 becomes IPv4. */
     public static function valid($ip): string
     {

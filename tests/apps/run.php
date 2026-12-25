@@ -27,6 +27,7 @@ const APP_URL = 'https://app.example';
 const SITE_ID = '01KD7Q3T5V7X9Z1B3D5F7H9K2M';
 const VISITOR = '93.184.216.34';
 const OTHER = '8.8.8.8';
+const CLOUDFLARE = '104.16.1.1';
 
 $constraint = substr_count($version, '.') === 2 ? $version : $version.'.*';
 $php = getenv('PHP') ?: PHP_BINARY;
@@ -271,6 +272,12 @@ foreach ($servers as $server) {
     $is('an attack in JSON', $visit('POST', '/echo', '{"a":{"b":"../../../../etc/passwd"}}', VISITOR, ['Accept' => 'application/json']), 403, '{');
 
     $is('an attack in JSON with another type', $visit('POST', '/echo', '{"a":"1\u0027 UNION SELECT 1"}', VISITOR, ['Content-Type' => 'text/plain']), 403);
+    $is('code in an encoded file', $visit('GET', '/?page='.rawurlencode('data:image/png;base64,'.base64_encode('<?php system(1);'))), 403);
+
+    if ($setup['kind'] !== 'laravel') {
+        $is('an attack in a form with another type', $visit('PUT', '/echo', 'a='.rawurlencode("1' UNION SELECT 1"), VISITOR, ['Content-Type' => 'text/plain']), 403);
+    }
+
     $is('an attack behind blanks', $visit('POST', '/echo', ['a' => str_repeat(' ', 70000).'../../../../etc/passwd']), 403);
     $is('more than can be looked at', $visit('POST', '/echo', ['text' => str_repeat("it's ", 500000)]), 413);
 
@@ -298,6 +305,19 @@ foreach ($servers as $server) {
     $output = $console(sprintf($setup['command'], 'unlock').' '.VISITOR);
     check('unlock on the command line', $code === 0, $output);
     $is('the visitor can log in again', $visit('POST', '/login', ['name' => 'jane', 'password' => 'right']), 200, 'Welcome');
+
+    // ---- Behind Cloudflare and a proxy of one's own (the test), as the application is told. ----
+    $behind = static function (string $what, string $from, string $visitor, string $password, int $status) use ($is, $visit): void {
+        $is($what, $visit('POST', '/login', ['name' => 'jane', 'password' => $password], $from, ['CF-Connecting-IP' => $visitor]), $status);
+    };
+
+    for ($i = 1; $i <= 5; $i++) {
+        $behind('wrong password '.$i.' through Cloudflare', '93.184.220.7, '.CLOUDFLARE, '93.184.220.7', 'wrong', 401);
+    }
+
+    $behind('locks that visitor out', '93.184.220.7, '.CLOUDFLARE, '93.184.220.7', 'right', 429);
+    $behind('and nobody else who comes the same way', '93.184.220.8, '.CLOUDFLARE, '93.184.220.8', 'right', 200);
+    $behind('a stranger with a header of Cloudflare is still themselves', '93.184.220.9', '93.184.220.7', 'right', 200);
 
     // ---- Blocks. ----
     $output = $console(sprintf($setup['command'], 'block').' 93.184.216.0/24 hour');

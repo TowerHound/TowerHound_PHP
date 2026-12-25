@@ -75,6 +75,7 @@ final class TowerHound
                 return;
             }
 
+            $services->visitors->identify($request);
             $services->visitors->learn($request, $letGo);
             $state = $services->state->get();
             $this->look($services, $state, $request);
@@ -227,7 +228,8 @@ final class TowerHound
             return 'private';
         }
 
-        if (Visitors::isFromCloudflare($request) && Ip::in($request->ip, Ip::CLOUDFLARE)) {
+        // A visitor can have an address of Cloudflare as well (WARP). Then its header says the same.
+        if (Visitors::isFromCloudflare($request) && $request->ip === $request->sender && $request->ip !== Ip::valid(trim((string) $request->server['HTTP_CF_CONNECTING_IP']))) {
             return 'cloudflare';
         }
 

@@ -16,7 +16,7 @@ return [
     'prepare' => static function (string $app): void {
         file_put_contents($app.'/.env', implode("\n", [
             'APP_NAME=Test', 'APP_ENV=production', 'APP_DEBUG=false', 'APP_URL='.APP_URL, 'APP_KEY=base64:'.base64_encode(random_bytes(32)),
-            'SESSION_DRIVER=file', 'CACHE_DRIVER=file', 'CACHE_STORE=file', 'LOG_CHANNEL=single', 'QUEUE_CONNECTION=sync', '',
+            'SESSION_DRIVER=file', 'CACHE_DRIVER=file', 'CACHE_STORE=file', 'LOG_CHANNEL=single', 'QUEUE_CONNECTION=sync', 'TOWERHOUND_CLOUDFLARE=true', '',
         ]));
         copy(__DIR__.'/web.php', $app.'/routes/web.php');
         file_put_contents($app.'/config/auth.php', strtr((string) file_get_contents($app.'/config/auth.php'), ["'driver' => 'eloquent'" => "'driver' => 'fixed'"]));

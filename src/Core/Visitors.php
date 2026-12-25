@@ -16,6 +16,9 @@ final class Visitors
     /** Seconds between two looks at the DNS records. */
     private const EVERY = 3600;
 
+    /** The same when there was no answer. */
+    private const AGAIN = 300;
+
     /** @var Config */
     private $config;
 
@@ -42,7 +45,7 @@ final class Visitors
         $request->isIdentified = true;
 
         if (self::isFromCloudflare($request) && ($this->config->cloudflare ?? $this->state->get()['cloudflare'])) {
-            $request->ip = Ip::behindCloudflare($request->server, $request->ip);
+            $request->ip = Ip::valid(trim((string) $request->server['HTTP_CF_CONNECTING_IP'])) ?: $request->sender;
         }
     }
 
@@ -68,19 +71,26 @@ final class Visitors
         $addresses = ($this->resolve)($host);
 
         if ($addresses === null) {
-            return; // What was known still holds.
+            $this->state->set(['cloudflare_at' => time() - self::EVERY + self::AGAIN]); // What was known still holds.
+
+            return;
         }
 
         $this->state->set(['cloudflare' => $addresses !== [] && array_filter($addresses, static function (string $ip): bool {
             return ! Ip::in($ip, Ip::CLOUDFLARE);
         }) === []]);
+        $request->ip = $request->sender;
         $request->isIdentified = false;
         $this->identify($request);
     }
 
+    /**
+     * Whether Cloudflare is what the framework takes for the visitor. That is not always REMOTE_ADDR: with a proxy of one's
+     * own behind Cloudflare it is the address that this proxy was asked from.
+     */
     public static function isFromCloudflare(Request $request): bool
     {
-        return isset($request->server['HTTP_CF_CONNECTING_IP']) && Ip::in((string) ($request->server['REMOTE_ADDR'] ?? ''), Ip::CLOUDFLARE);
+        return isset($request->server['HTTP_CF_CONNECTING_IP']) && Ip::in($request->sender, Ip::CLOUDFLARE);
     }
 
     /**

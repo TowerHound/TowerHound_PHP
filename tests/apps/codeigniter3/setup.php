@@ -25,6 +25,7 @@ return [
             "\$config['composer_autoload'] = FCPATH.'vendor/autoload.php';", "\$config['proxy_ips'] = '127.0.0.1';", '',
         ]), FILE_APPEND);
         file_put_contents($app.'/application/config/routes.php', "\n\$route['default_controller'] = 'test';\n\$route['(broken|show|login|signin)'] = 'test/\$1';\n\$route['echo'] = 'test/show';\n", FILE_APPEND);
+        file_put_contents($app.'/application/config/towerhound.php', "<?php\n\n\$config['cloudflare'] = true;\n");
         // As in production. In development PHP 8 fills the pages of CodeIgniter 3 with notices.
         file_put_contents($app.'/index.php', preg_replace('/^<\?php/', "<?php\n\$_SERVER['CI_ENV'] = 'production';", (string) file_get_contents($app.'/index.php'), 1));
     },

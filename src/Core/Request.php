@@ -24,6 +24,9 @@ final class Request
     /** @var string address of the visitor, empty when it is not known. TowerHound looks behind Cloudflare, see Visitors */
     public $ip;
 
+    /** @var string address that the framework worked out */
+    public $sender;
+
     /** @var bool set by Visitors */
     public $isIdentified = false;
 
@@ -42,6 +45,9 @@ final class Request
     /** @var bool whether the body is too large or too deep to be looked at */
     public $isTooLarge = false;
 
+    /** @var bool whether only the start of a large body was looked at, which is probably a file */
+    public $isCut = false;
+
     /** @var bool whether the client wants JSON */
     public $wantsJson = false;
 
@@ -59,6 +65,7 @@ final class Request
         $this->method = strtoupper($method);
         $this->uri = $uri;
         $this->ip = $ip;
+        $this->sender = $ip;
     }
 
     /**
@@ -79,7 +86,7 @@ final class Request
         $body = fopen('php://input', 'rb');
 
         if ($body !== false) {
-            $request->read($body, $text('CONTENT_TYPE'));
+            $request->read($body, $text('CONTENT_TYPE'), true);
             fclose($body);
         }
 
@@ -91,8 +98,9 @@ final class Request
      * whatever its type says, because applications do not look at the type either.
      *
      * @param  resource  $body
+     * @param  bool  $anyForm  whether the framework reads forms of any type too, as CodeIgniter does (getRawInput(), input_stream())
      */
-    public function read($body, string $type): void
+    public function read($body, string $type, bool $anyForm = false): void
     {
         $text = '';
         $size = 0;
@@ -103,27 +111,40 @@ final class Request
             $text = ltrim($text.$more, " \t\r\n");
         } while ($text === '' && $more !== '' && $size <= self::MAX_BODY);
 
-        $isForm = $this->form === [] && $this->method !== 'POST' && stripos($type, self::FORM) !== false;
+        $isJson = $text !== '' && strpos('{["', $text[0]) !== false;
+        $isForm = $this->form === [] && stripos($type, self::FORM) !== false;
+        $isRaw = $this->form === [] && $anyForm && ! $isForm;
 
-        if ($size <= self::MAX_BODY && ! $isForm && ($text === '' || strpos('{["', $text[0]) === false)) {
+        if ($size <= self::MAX_BODY && ($text === '' || (! $isJson && ! $isForm && ! $isRaw))) {
             return; // Empty, a form that PHP has read, or a file.
         }
 
         $text .= stream_get_contents($body, self::MAX_BODY + 1);
 
         if (strlen($text) > self::MAX_BODY || $size > self::MAX_BODY) {
-            $this->isTooLarge = true;
+            if ($isJson || $isForm || $size > self::MAX_BODY) {
+                $this->isTooLarge = true;
 
-            return;
+                return;
+            }
+
+            $this->isCut = true;
+            $text = substr($text, 0, self::MAX_BODY);
         }
 
-        if ($isForm) {
-            @parse_str($text, $this->form); // It warns when there are more fields than PHP takes (max_input_vars).
+        if ($isJson) {
+            $data = json_decode($text, true, self::MAX_DEPTH, JSON_INVALID_UTF8_SUBSTITUTE);
+            $this->isTooLarge = json_last_error() === JSON_ERROR_DEPTH;
+            $this->json = is_string($data) ? [$data] : (is_array($data) ? $data : []);
         }
 
-        $data = json_decode($text, true, self::MAX_DEPTH, JSON_INVALID_UTF8_SUBSTITUTE);
-        $this->isTooLarge = json_last_error() === JSON_ERROR_DEPTH;
-        $this->json = is_string($data) ? [$data] : (is_array($data) ? $data : []);
+        if (($isForm || $isRaw) && $this->json === []) {
+            @parse_str($text, $fields); // It warns when there are more fields than PHP takes (max_input_vars).
+            // In a file, chance makes fields as well. Those that an application asks for have a plain name.
+            $this->form = $isForm ? $fields : array_filter($fields, static function ($name): bool {
+                return preg_match('/^[\w-]{1,100}$/D', (string) $name) === 1;
+            }, ARRAY_FILTER_USE_KEY);
+        }
     }
 
     /** Path without the query, as sent. */

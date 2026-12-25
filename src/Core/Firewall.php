@@ -8,15 +8,13 @@ namespace TowerHound\Core;
 final class Firewall
 {
     /**
-     * How much of a request is looked at: bytes of text, not counting files that are encoded in it. The rules take less than
-     * 0.1 s for this. More is refused, or only logged, like an attack: it would be the way around the firewall.
+     * How much of a request is looked at: bytes of text, not counting files that are encoded in it, and values that are more
+     * than a plain word or number. The rules take less than 0.1 s for the first and 0.5 s for the second. More is refused, or
+     * only logged, like an attack: it would be the way around the firewall.
      */
-    private const MAX_WORK = 2097152;
+    private const MAX_BYTES = 2097152;
 
-    /** What a value costs on top of its bytes: looking at a short one, and stepping over one that needs no look. */
-    private const VALUE = 200;
-
-    private const PLAIN = 8;
+    private const MAX_VALUES = 50000;
 
     private const TOO_MUCH = ['id' => Rules::LIMIT, 'category' => Rules::LIMIT, 'excerpt' => 'More than the firewall looks at'];
 
@@ -27,7 +25,10 @@ final class Firewall
     private $config;
 
     /** @var int */
-    private $work = 0;
+    private $bytes = 0;
+
+    /** @var int */
+    private $values = 0;
 
     /** @var array<string, string>|null first match that is only logged */
     private $logged;
@@ -48,12 +49,17 @@ final class Firewall
             return null;
         }
 
-        $this->work = 0;
+        $this->bytes = 0;
+        $this->values = 0;
         $this->logged = null;
         $hit = $this->find($request);
 
         if ($hit !== null) {
             return $hit + ['refuse' => $this->config->firewall === Config::BLOCK];
+        }
+
+        if ($this->logged === null && $request->isCut) {
+            $this->logged = self::at('body', self::TOO_MUCH);
         }
 
         return $this->logged === null ? null : $this->logged + ['refuse' => false];
@@ -115,13 +121,14 @@ final class Firewall
     private function match(string $value, array $rules): ?array
     {
         $text = Rules::reduce($value);
-        $this->work += $text === '' ? self::PLAIN + (strlen($value) >> 4) : self::VALUE + strlen($text);
+        $this->bytes += $text === '' ? strlen($value) >> 4 : strlen($text);
+        $this->values += $text === '' ? 0 : 1;
 
-        if ($this->work > self::MAX_WORK) {
+        if ($this->bytes > self::MAX_BYTES || $this->values > self::MAX_VALUES) {
             return self::TOO_MUCH;
         }
 
-        return $text === '' ? null : Rules::find($text, $rules);
+        return Rules::findCode($value) ?? ($text === '' ? null : Rules::find($text, $rules));
     }
 
     /**

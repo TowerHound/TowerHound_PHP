@@ -103,6 +103,61 @@ final class IpTest extends TestCase
         $this->assertCount(5, $asked);
     }
 
+    /** Visitor, Cloudflare, a proxy of one's own: the framework knows the proxy and takes Cloudflare for the visitor. */
+    public function test_cloudflare_in_front_of_a_proxy(): void
+    {
+        $visit = static function (string $sender, string $header): Request {
+            $request = self::request('POST', '/login', [], $sender);
+            $request->server = ['REMOTE_ADDR' => '10.0.0.5', 'HTTP_CF_CONNECTING_IP' => $header];
+
+            return $request;
+        };
+        $towerhound = $this->towerhound(['login' => ['max_attempts' => 2], 'cloudflare' => true]);
+        $towerhound->loginFailed($visit('104.16.1.1', self::VISITOR), '/login');
+        $towerhound->loginFailed($visit('104.16.1.1', self::VISITOR), '/login');
+        $this->assertSame(429, $towerhound->check($visit('104.16.1.1', self::VISITOR))->status);
+        $this->assertNull($towerhound->check($visit('104.16.1.1', '8.8.8.8')));
+        // Whoever asks the proxy directly cannot pretend to be somebody else.
+        $this->assertNull($towerhound->check($visit('8.8.4.4', self::VISITOR)));
+        $towerhound->finish($visit('104.16.1.1', '8.8.8.8'), 200, self::stay());
+        $this->assertSame('', $towerhound->services()->state->get()['proxy']);
+
+        // Found out by itself, and looked up again although the address was replaced since.
+        $services = $this->services();
+        $services->state->set(['cloudflare' => true]);
+        $visitors = new Visitors($services->config, $services->state, static function (): array {
+            return ['93.184.216.1'];
+        });
+        $request = $visit('104.16.1.1', self::VISITOR);
+        $visitors->identify($request);
+        $this->assertSame(self::VISITOR, $request->ip);
+        $visitors->learn($request, self::stay());
+        $this->assertSame('104.16.1.1', $request->ip);
+
+        // Not behind Cloudflare: somebody's Worker, and "status" says what it could be otherwise.
+        $towerhound = $this->towerhound(['cloudflare' => false]);
+        $towerhound->services()->state->set(['seen' => 0]);
+        $towerhound->finish($visit('104.16.1.1', self::VISITOR), 200, self::stay());
+        $this->assertSame('cloudflare', $towerhound->services()->state->get()['proxy']);
+    }
+
+    public function test_the_dns_is_asked_again_soon_when_it_did_not_answer(): void
+    {
+        $services = $this->services();
+        $asked = 0;
+        $visitors = new Visitors($services->config, $services->state, static function () use (&$asked): ?array {
+            $asked++;
+
+            return null;
+        });
+        $visitors->learn(self::cloudflare(), self::stay());
+        $visitors->learn(self::cloudflare(), self::stay());
+        $this->assertSame(1, $asked);
+        $services->state->set(['cloudflare_at' => $services->state->get()['cloudflare_at'] - 301]);
+        $visitors->learn(self::cloudflare(), self::stay());
+        $this->assertSame(2, $asked);
+    }
+
     public function test_a_header_from_a_worker_changes_nothing(): void
     {
         $towerhound = $this->towerhound(['login' => ['max_attempts' => 2], 'allow' => [self::VISITOR], 'cloudflare' => false]);

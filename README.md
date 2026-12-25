@@ -123,7 +123,7 @@ last address that is not one of your proxies counts, not the first, which the vi
 ### Cloudflare
 
 When the domain of your application (`APP_URL`, `$baseURL`, `$config['base_url']`) points to Cloudflare, the package takes the visitor's
-address from Cloudflare's header. The setting `cloudflare` says so (`true`) or forbids it (`false`) whatever the domain says.
+address from Cloudflare's header. If you have a proxy of your own in between, tell the framework about that one as above. The setting `cloudflare` says so (`true`) or forbids it (`false`) whatever the domain says.
 
 **Let only Cloudflare reach your server**, with
 [authenticated origin pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/) or a
@@ -174,8 +174,10 @@ call contains nothing.
 
 - **HTML in forms** is logged but not refused, because editors send it for good reasons. If no form of your application accepts HTML, set
   `block_html_in_forms`.
-- **Limits**: the firewall looks at up to 2 MB of text in a request, not counting files encoded in it, and at JSON up to 8 MB and 512
-  levels. More is refused with status 413, or logged if the mode is `log`. For addresses that take more, use `except`.
+- **Limits**: the firewall looks at up to 2 MB of text and 50,000 values in a request, not counting files encoded in it and plain words
+  and numbers, and at JSON up to 8 MB and 512 levels. More is refused with status 413, or logged if the mode is `log`. For addresses that
+  take more, use `except`. Of a file that is sent as the whole body, CodeIgniter checks the first 8 MB for form fields; a larger one is
+  logged, not refused.
 - **What it reads**: path, query, form fields and JSON. It does not look into uploaded files, XML or cookies.
 - **False alarms**: `log` shows the rule and field. Set the firewall mode to `log` to only watch, or add the path to `except`.
 - **Off switch**: `enabled` turns everything off (Laravel: `TOWERHOUND_ENABLED=false`).

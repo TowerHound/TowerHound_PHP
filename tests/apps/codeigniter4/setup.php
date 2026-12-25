@@ -13,7 +13,7 @@ return [
     },
 
     'prepare' => static function (string $app): void {
-        file_put_contents($app.'/.env', "CI_ENVIRONMENT = production\napp.baseURL = '".APP_URL."/'\n");
+        file_put_contents($app.'/.env', "CI_ENVIRONMENT = production\napp.baseURL = '".APP_URL."/'\ntowerhound.cloudflare = true\n");
         copy(__DIR__.'/Test.php', $app.'/app/Controllers/Test.php');
         copy(__DIR__.'/Routes.php', $app.'/app/Config/Routes.php');
 
