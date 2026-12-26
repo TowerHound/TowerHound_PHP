@@ -28,6 +28,9 @@ final class Rules
     /** What separates two parts of a path: "/", but also "//" and "/./". */
     private const SLASH = '[\\\\\/]++(?:\.[\\\\\/]++)*+';
 
+    /** The only pattern for parameters that can match letters, digits and slashes alone, as in an encoded file. */
+    private const SYSTEM_FILE = '/(?:^|[\\\\\/])(?:etc'.self::SLASH.'(?:passwd|shadow|group|hosts)|proc'.self::SLASH.'self[\\\\\/]|windows'.self::SLASH.'win\.ini|boot\.ini)\b/i';
+
     /** Rule and category of a request that is too much to look at. */
     public const LIMIT = 'request.limit';
 
@@ -60,7 +63,7 @@ final class Rules
             // Path traversal and file inclusion.
             ['lfi.traversal', self::LFI, '/(?:\.\.'.self::SLASH.'){2,}/'],
             ['lfi.config_file', self::LFI, '/\.\.[\\\\\/](?:(?!\.\.[\\\\\/]).){0,200}?(?:wp-config\.php|\.htaccess|\.env\b|\.git\/)/i'],
-            ['lfi.system_file', self::LFI, '/(?:^|[\\\\\/])(?:etc'.self::SLASH.'(?:passwd|shadow|group|hosts)|proc'.self::SLASH.'self[\\\\\/]|windows'.self::SLASH.'win\.ini|boot\.ini)\b/i'],
+            ['lfi.system_file', self::LFI, self::SYSTEM_FILE],
             ['lfi.stream_wrapper', self::LFI, '/\b(?:php|phar|zip|glob|expect|data|file):\/\//i'],
 
             // Code and command injection.
@@ -94,8 +97,9 @@ final class Rules
     /** What the rules for parameters have to look at. Plain words, numbers, slugs, email addresses and encoded files cannot match. */
     public static function reduce(string $value): string
     {
+        // "/etc/passwd" could be a part of an encoded file as well. "/etc/" alone is in every 15th file of 3 MB by chance.
         if (preg_match('/^[\w@.,+\-]*+$/D', $value) === 1
-            || (preg_match('/^(?:data:\w[\w.+-]*+\/[\w.+-]++;base64,)?[a-z0-9+\/]*+={0,2}$/iD', $value) === 1 && preg_match('/(?:^|\/)(?:etc|proc)\//i', $value) === 0)) {
+            || (preg_match('/^(?:data:\w[\w.+-]*+\/[\w.+-]++;base64,)?[a-z0-9+\/]*+={0,2}$/iD', $value) === 1 && preg_match(self::SYSTEM_FILE, $value) === 0)) {
             return '';
         }
 
