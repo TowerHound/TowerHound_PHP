@@ -15,6 +15,12 @@ final class Request
 
     private const FORM = 'application/x-www-form-urlencoded';
 
+    /**
+     * A control character that JSON cannot contain, neither in a string nor between two values: json_decode() fails at it. In a
+     * compressed or encrypted file, every ninth byte is one. Those at the end do not count, because trim() removes them.
+     */
+    private const NOT_JSON = '/[\x00-\x08\x0B\x0C\x0E-\x1F][^\x00-\x20]/';
+
     /** @var string */
     public $method;
 
@@ -122,13 +128,16 @@ final class Request
         $text .= stream_get_contents($body, self::MAX_BODY + 1);
 
         if (strlen($text) > self::MAX_BODY || $size > self::MAX_BODY) {
+            // A file can start like JSON by chance. The type does not tell, because the client can write anything there.
+            $isJson = $isJson && preg_match(self::NOT_JSON, $text) !== 1;
+
             if ($isJson || $isForm || $size > self::MAX_BODY) {
                 $this->isTooLarge = true;
 
                 return;
             }
 
-            $this->isCut = true;
+            $this->isCut = $isRaw;
             $text = substr($text, 0, self::MAX_BODY);
         }
 
