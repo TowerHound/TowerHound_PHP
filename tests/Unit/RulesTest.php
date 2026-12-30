@@ -256,6 +256,61 @@ final class RulesTest extends TestCase
         $this->assertNull((new Firewall($this->config()))->inspect(self::send('', 'application/json')));
     }
 
+    public function test_a_large_file_that_starts_like_json_is_not_refused(): void
+    {
+        $file = random_bytes(9000000);
+
+        foreach (['{', '[', '"', ' {', "\n[\""] as $start) {
+            foreach (['application/octet-stream', 'application/json', ''] as $type) {
+                // Laravel does not look into files, CodeIgniter does and notes what was not looked at.
+                $this->assertNull((new Firewall($this->config()))->inspect(self::send($start.$file, $type, 'PUT')), $start);
+                $hit = (new Firewall($this->config()))->inspect(self::send($start.$file, $type, 'PUT', true));
+                $this->assertSame([Rules::LIMIT, 'body', false], [$hit['id'], $hit['location'], $hit['refuse']], $start);
+            }
+        }
+
+        // What CodeIgniter would read as a form is still looked at.
+        $attack = '{"&id='.rawurlencode("1' UNION SELECT 1").'&'.$file;
+        $this->assertSame('form:id', (new Firewall($this->config()))->inspect(self::send($attack, 'application/octet-stream', 'PUT', true))['location']);
+    }
+
+    public function test_large_json_is_refused_whatever_its_type_says(): void
+    {
+        $fill = str_repeat('a', 9000000);
+        $bodies = [
+            '{"a":"'.$fill.'"}', '["'.$fill.'"]', '"'.$fill.'"', '['.str_repeat("1,\r\n\t", 2000000).'1]',
+            '{"a":"'.str_repeat("\xff\x7f\u{e9}", 2500000).'"}', // An application can have json_decode() ignore what is not UTF-8.
+            '{"a":"\u0000\u0001'.$fill.'"}',
+            '{"a":1}'.str_repeat("\0", 9000000), '{"a":1}'.str_repeat("\0\x0B \n", 2500000), // trim() makes JSON of these.
+        ];
+
+        foreach ($bodies as $i => $body) {
+            foreach (['application/octet-stream', 'image/png', 'application/json', ''] as $type) {
+                foreach ([true, false] as $anyForm) {
+                    $hit = (new Firewall($this->config()))->inspect(self::send($body, $type, 'PUT', $anyForm));
+                    $this->assertSame([Rules::LIMIT, 'json', true], [$hit['id'], $hit['location'], $hit['refuse']], $i.' '.$type);
+                }
+            }
+        }
+    }
+
+    public function test_php_does_not_decode_what_is_taken_for_a_file(): void
+    {
+        $pattern = (new \ReflectionClassConstant(Request::class, 'NOT_JSON'))->getValue();
+
+        for ($i = 0; $i < 32; $i++) {
+            foreach (['{"a":"b%sc"}', '{"a%sb":1}', '{"a":%s1}', '[1%s,2]', '{%s"a":1}', '[1]%s1'] as $json) {
+                $text = sprintf($json, chr($i));
+
+                if (preg_match($pattern, $text) === 1) {
+                    $this->assertNull(json_decode($text, true, 512, JSON_INVALID_UTF8_IGNORE), bin2hex($text));
+                } else {
+                    $this->assertContains(chr($i), ["\t", "\n", "\r"], bin2hex($text));
+                }
+            }
+        }
+    }
+
     public function test_a_form_that_php_does_not_read(): void
     {
         $request = self::send('a=1&b='.rawurlencode("1' UNION SELECT 1"), 'application/x-www-form-urlencoded', 'PUT');

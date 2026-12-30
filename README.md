@@ -177,7 +177,8 @@ call contains nothing.
 - **Limits**: the firewall looks at up to 2 MB of text and 50,000 values in a request, not counting files encoded in it and plain words
   and numbers, and at JSON up to 8 MB and 512 levels. More is refused with status 413, or logged if the mode is `log`. For addresses that
   take more, use `except`. Of a file that is sent as the whole body, CodeIgniter checks the first 8 MB for form fields; a larger one is
-  logged, not refused.
+  logged, not refused. What starts like JSON counts as that, whatever its `Content-Type` says, unless it is larger than 8 MB and contains
+  control characters, as compressed and encrypted files do.
 - **What it reads**: path, query, form fields and JSON. It does not look into uploaded files, XML or cookies.
 - **False alarms**: `log` shows the rule and field. Set the firewall mode to `log` to only watch, or add the path to `except`.
 - **Off switch**: `enabled` turns everything off (Laravel: `TOWERHOUND_ENABLED=false`).

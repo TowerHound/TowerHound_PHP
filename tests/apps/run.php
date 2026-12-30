@@ -205,9 +205,9 @@ foreach ($servers as $server) {
             '[global]', 'error_log = '.$build.'/fpm.log', 'daemonize = no',
             '[www]', 'listen = 127.0.0.1:'.$port, 'pm = static', 'pm.max_children = 4', 'catch_workers_output = yes', 'clear_env = no', '',
         ]));
-        start([getenv('PHP_FPM') ?: 'php-fpm', '-d', 'opcache.revalidate_freq=0', '-d', 'opcache.file_update_protection=0', '-y', $build.'/fpm.conf'], $build.'/fpm.log');
+        start([getenv('PHP_FPM') ?: 'php-fpm', '-d', 'post_max_size=32M', '-d', 'opcache.revalidate_freq=0', '-d', 'opcache.file_update_protection=0', '-y', $build.'/fpm.conf'], $build.'/fpm.log');
     } else {
-        start([$php, '-S', '127.0.0.1:'.$port, '-t', $public], $build.'/server.log');
+        start([$php, '-d', 'post_max_size=32M', '-S', '127.0.0.1:'.$port, '-t', $public], $build.'/server.log');
     }
 
     listening($apiPort);
@@ -281,6 +281,13 @@ foreach ($servers as $server) {
 
     $is('an attack behind blanks', $visit('POST', '/echo', ['a' => str_repeat(' ', 70000).'../../../../etc/passwd']), 403);
     $is('more than can be looked at', $visit('POST', '/echo', ['text' => str_repeat("it's ", 500000)]), 413);
+
+    foreach (['{', '[', '"'] as $start) {
+        $file = ['Content-Type' => 'application/octet-stream'];
+        $is('a large file that starts with '.$start, $visit('POST', '/echo', $start.random_bytes(9000000), VISITOR, $file), 200, '[]');
+        $json = ['{' => '{"text":"%s"}', '[' => '["%s"]', '"' => '"%s"'][$start];
+        $is('large JSON that says it is a file', $visit('POST', '/echo', sprintf($json, str_repeat('a', 9000000)), VISITOR, $file), 413);
+    }
 
     // ---- Logins. ----
     $is('a login', $visit('POST', '/login', ['name' => 'jane', 'password' => 'right']), 200, 'Welcome');
